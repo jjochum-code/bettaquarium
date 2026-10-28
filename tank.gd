@@ -1,0 +1,219 @@
+extends Node3D
+## A rimless 40 x 25 x 25 cm tank on a dark stand, with a lamp above and a
+## sand bed. The water is a fog volume, so only the inside of the tank is
+## murky and the room around it stays clear. Units: 1 = 2.5 cm.
+
+const WaterSurface := preload("res://water_surface.gd")
+const GLASS_SHADER := preload("res://shaders/glass.gdshader")
+const SAND_SHADER := preload("res://shaders/sand.gdshader")
+
+## Outer size; the bottom glass rests on y = 0, centred on x and z.
+const SIZE := Vector3(16.0, 10.0, 10.0)
+const GLASS := 0.2
+## The water stands 1.5 cm below the top edge.
+const SURFACE_Y := SIZE.y - 0.6
+## Sand depth above the bottom glass, rising from front to back.
+const SAND_FRONT := 1.0
+const SAND_BACK := 1.7
+const SAND_BUMPS := 0.08
+const LAMP_Y := SIZE.y + 2.0
+const STAND_HEIGHT := 6.0
+
+
+## The water volume inside the glass.
+static func interior() -> AABB:
+	var lo := Vector3(-SIZE.x * 0.5 + GLASS, GLASS, -SIZE.z * 0.5 + GLASS)
+	return AABB(lo, Vector3(SIZE.x - 2.0 * GLASS, SURFACE_Y - GLASS, SIZE.z - 2.0 * GLASS))
+
+
+static func sand_height(x: float, z: float) -> float:
+	var inner := interior()
+	var back := clampf((inner.end.z - z) / inner.size.z, 0.0, 1.0)
+	var bumps := sin(x * 0.9 + z * 0.4) * 0.6 + sin(x * 2.3 - z * 1.7) * 0.4
+	return GLASS + lerpf(SAND_FRONT, SAND_BACK, back * back) + bumps * SAND_BUMPS
+
+
+## Where a fish's centre may go, given the room its fins need.
+static func swim_area(fin_room_top: float, fin_room_bottom: float, fin_room_side: float) -> AABB:
+	var inner := interior()
+	var lo := Vector3(inner.position.x + fin_room_side, GLASS + SAND_BACK + SAND_BUMPS + fin_room_bottom,
+			inner.position.z + fin_room_side)
+	var hi := Vector3(inner.end.x - fin_room_side, SURFACE_Y - fin_room_top, inner.end.z - fin_room_side)
+	return AABB(lo, hi - lo)
+
+
+func _ready() -> void:
+	_add_glass()
+	_add_seams()
+	_add_lamp()
+	_add_stand()
+	_add_sand()
+	_add_water()
+
+
+func _add_glass() -> void:
+	var half := SIZE * 0.5
+	var inner_z := SIZE.z - 2.0 * GLASS
+	# size, centre, axis of the pane's thickness
+	var panes := [
+		[Vector3(SIZE.x, SIZE.y, GLASS), Vector3(0.0, half.y, half.z - GLASS * 0.5), Vector3.BACK],
+		[Vector3(SIZE.x, SIZE.y, GLASS), Vector3(0.0, half.y, -half.z + GLASS * 0.5), Vector3.BACK],
+		[Vector3(GLASS, SIZE.y, inner_z), Vector3(half.x - GLASS * 0.5, half.y, 0.0), Vector3.RIGHT],
+		[Vector3(GLASS, SIZE.y, inner_z), Vector3(-half.x + GLASS * 0.5, half.y, 0.0), Vector3.RIGHT],
+		[Vector3(SIZE.x - 2.0 * GLASS, GLASS, inner_z), Vector3(0.0, GLASS * 0.5, 0.0), Vector3.UP],
+	]
+	for pane: Array in panes:
+		var mesh := BoxMesh.new()
+		mesh.size = pane[0]
+		var mat := ShaderMaterial.new()
+		mat.shader = GLASS_SHADER
+		mat.set_shader_parameter("thin_axis", pane[2])
+		_add_box(mesh, mat, pane[1])
+
+
+## Black silicone along the inner edges, where the panes are glued together.
+func _add_seams() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.012, 0.012, 0.014)
+	mat.roughness = 0.45
+	var inner := interior()
+	var bead := 0.12
+	var top := SIZE.y - 0.05
+	for x: float in [inner.position.x, inner.end.x]:
+		for z: float in [inner.position.z, inner.end.z]:
+			var mesh := BoxMesh.new()
+			mesh.size = Vector3(bead, top - GLASS, bead)
+			_add_box(mesh, mat, Vector3(x, (top + GLASS) * 0.5, z))
+	for z: float in [inner.position.z, inner.end.z]:
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(inner.size.x, bead, bead)
+		_add_box(mesh, mat, Vector3(0.0, GLASS, z))
+	for x: float in [inner.position.x, inner.end.x]:
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(bead, bead, inner.size.z)
+		_add_box(mesh, mat, Vector3(x, GLASS, 0.0))
+
+
+## A slim LED bar on two legs resting on the side panes. It is the main light.
+func _add_lamp() -> void:
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.05, 0.05, 0.055)
+	body_mat.metallic = 0.8
+	body_mat.roughness = 0.35
+	var body := BoxMesh.new()
+	body.size = Vector3(SIZE.x - 1.0, 0.3, 2.4)
+	_add_box(body, body_mat, Vector3(0.0, LAMP_Y, 0.0))
+
+	var led_mat := StandardMaterial3D.new()
+	led_mat.albedo_color = Color.BLACK
+	led_mat.emission_enabled = true
+	led_mat.emission = Color(0.85, 0.97, 1.0)
+	led_mat.emission_energy_multiplier = 4.0
+	var led := BoxMesh.new()
+	led.size = Vector3(SIZE.x - 1.6, 0.04, 1.6)
+	_add_box(led, led_mat, Vector3(0.0, LAMP_Y - 0.17, 0.0))
+
+	for x: float in [-SIZE.x * 0.5 + GLASS * 0.5, SIZE.x * 0.5 - GLASS * 0.5]:
+		var leg := BoxMesh.new()
+		leg.size = Vector3(0.25, LAMP_Y - SIZE.y, 0.6)
+		_add_box(leg, body_mat, Vector3(x, (LAMP_Y + SIZE.y) * 0.5, 0.0))
+
+	var light := SpotLight3D.new()
+	light.position = Vector3(0.0, LAMP_Y - 0.2, 0.0)
+	light.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	light.spot_range = 20.0
+	light.spot_angle = 55.0
+	light.spot_angle_attenuation = 0.8
+	light.light_color = Color(0.8, 1.0, 0.95)
+	light.light_energy = 9.0
+	light.light_volumetric_fog_energy = 1.0
+	light.shadow_enabled = true
+	# Full-strength reflections of the lamp glint harshly off the fish's back.
+	light.light_specular = 0.25
+	add_child(light)
+
+
+func _add_stand() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.012, 0.011, 0.01)
+	mat.roughness = 0.85
+	mat.metallic_specular = 0.2
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(SIZE.x + 1.5, STAND_HEIGHT, SIZE.z + 1.5)
+	_add_box(mesh, mat, Vector3(0.0, -STAND_HEIGHT * 0.5, 0.0))
+
+
+## Heightfield on top, closed off with walls down to the bottom glass, which
+## show as the sand's cross-section through the front pane.
+func _add_sand() -> void:
+	var inner := interior()
+	var nx := 80
+	var nz := 50
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := func(i: int, j: int) -> Vector3:
+		var x := inner.position.x + inner.size.x * float(i) / nx
+		var z := inner.position.z + inner.size.z * float(j) / nz
+		return Vector3(x, sand_height(x, z), z)
+	for j in nz:
+		for i in nx:
+			_quad(st, top.call(i, j + 1), top.call(i + 1, j + 1), top.call(i + 1, j), top.call(i, j))
+	var floor_y := GLASS
+	for i in nx:
+		for j: int in [0, nz]:
+			var a: Vector3 = top.call(i, j)
+			var b: Vector3 = top.call(i + 1, j)
+			var wall := [a, b, Vector3(b.x, floor_y, b.z), Vector3(a.x, floor_y, a.z)]
+			if j == nz:
+				wall.reverse()
+			_quad(st, wall[0], wall[1], wall[2], wall[3])
+	for j in nz:
+		for i: int in [0, nx]:
+			var a: Vector3 = top.call(i, j)
+			var b: Vector3 = top.call(i, j + 1)
+			var wall := [a, b, Vector3(b.x, floor_y, b.z), Vector3(a.x, floor_y, a.z)]
+			if i == 0:
+				wall.reverse()
+			_quad(st, wall[0], wall[1], wall[2], wall[3])
+	st.generate_normals()
+
+	var mat := ShaderMaterial.new()
+	mat.shader = SAND_SHADER
+	var sand := MeshInstance3D.new()
+	sand.mesh = st.commit()
+	sand.material_override = mat
+	add_child(sand)
+
+
+## Murk inside the tank: light scatters in it, and distance fades to dark.
+func _add_water() -> void:
+	var inner := interior()
+	var mat := FogMaterial.new()
+	mat.density = 0.09
+	mat.albedo = Color(0.07, 0.16, 0.17)
+	mat.edge_fade = 0.02
+	var water := FogVolume.new()
+	water.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	water.size = inner.size
+	water.position = inner.get_center()
+	water.material = mat
+	add_child(water)
+
+
+## Tank parts never show in the mirror image of the water surface.
+func _add_box(mesh: BoxMesh, mat: Material, center: Vector3) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = mat
+	node.position = center
+	node.layers = WaterSurface.LAYER_NOT_REFLECTED
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	return node
+
+
+## Two triangles for the quad a-b-c-d, listed counter-clockwise as seen from
+## the side the face should face (Godot's front faces wind clockwise).
+func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for v: Vector3 in [a, c, b, a, d, c]:
+		st.add_vertex(v)

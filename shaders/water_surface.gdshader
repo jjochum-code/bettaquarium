@@ -1,14 +1,16 @@
 shader_type spatial;
 // Underside of the water surface: a mirror of the water below (total internal
-// reflection), distorted by ripples. The mirror image already carries the fog
-// of the whole light path, so this surface gets none of its own.
-render_mode unshaded, cull_disabled, fog_disabled, shadows_disabled;
+// reflection), distorted by ripples. The mirror image carries the murk from
+// the surface to what it shows; the murk between viewer and surface is the
+// fog applied to this surface itself.
+render_mode unshaded, cull_disabled, shadows_disabled;
 
 #include "res://shaders/caustics.gdshaderinc"
 
 // The scene seen by the mirror camera, upside down, in linear HDR.
 uniform sampler2D reflection : filter_linear, repeat_disable;
-uniform float fog_density = 0.07;
+// How much wider the mirror camera sees than the main camera.
+uniform float overscan = 1.0;
 // Multiplies the physical wave speeds. Real ones read as nervous at this scale.
 uniform float wave_speed = 0.35;
 // Slope of each wave component.
@@ -21,8 +23,8 @@ uniform float max_jump = 1.5;
 // Light scattered in the top layer of water where the lamp shines through.
 uniform vec3 sheen_color : source_color = vec3(0.45, 0.8, 0.9);
 uniform float sheen_strength = 0.12;
-uniform vec2 light_center = vec2(0.5, -1.0);
-uniform float light_radius = 5.0;
+uniform vec2 light_center = vec2(0.0, 0.0);
+uniform float light_radius = 8.0;
 
 // Fish-space units: the fish is 1.7 units = 4.3 cm, so 1 unit = 2.5 cm.
 const float GRAVITY = 392.0;  // 9.81 m/s^2
@@ -80,15 +82,15 @@ void fragment() {
 	float jump = length(fwidth(offset)) / max(length(fwidth(SCREEN_UV)), 1e-6);
 	offset *= clamp(max_jump / max(jump, 1e-4), 0.0, 1.0);
 	vec2 uv = SCREEN_UV + offset;
-	uv = clamp(vec2(uv.x, 1.0 - uv.y), vec2(0.001), vec2(0.999));
+	uv = (vec2(uv.x, 1.0 - uv.y) - 0.5) / overscan + 0.5;
+	uv = clamp(uv, vec2(0.001), vec2(0.999));
 	vec3 mirror = texture(reflection, uv).rgb;
 
-	// Faint glow of the lit water layer, brightest where the ripples focus
-	// the light. It is not in the mirror image, so it needs its own fog.
+	// Faint glow of the lit water layer, brightest where the ripples focus the light.
 	vec2 off = (v_world.xz - light_center) / light_radius;
 	float pool = exp(-dot(off, off));
-	float focus = caustics(p * 0.35, TIME * 0.8);
-	vec3 sheen = sheen_color * sheen_strength * pool * (0.2 + focus) * exp(-fog_density * dist);
+	float focus = caustics(p * 0.35, TIME * 0.35);
+	vec3 sheen = sheen_color * sheen_strength * pool * (0.2 + focus);
 
 	ALBEDO = mirror + sheen;
 }

@@ -46,7 +46,7 @@ func _ready() -> void:
 	sphere.material = mat
 	_mesh = MeshInstance3D.new()
 	_mesh.mesh = sphere
-	_mesh.layers = WaterSurface.LAYER_ABOVE_WATER
+	_mesh.layers = WaterSurface.LAYER_NOT_REFLECTED
 	add_child(_mesh)
 
 

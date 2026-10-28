@@ -6,13 +6,14 @@ extends Node3D
 
 const SHADER := preload("res://shaders/water_surface.gdshader")
 
-## Render layers that must not show up in the reflection: the surface itself
-## and anything above the water.
+## Render layers that must not show up in the reflection: the surface itself,
+## and things above the water or outside it (the tank, falling food).
 const LAYER_SURFACE := 1 << 1
-const LAYER_ABOVE_WATER := 1 << 2
+const LAYER_NOT_REFLECTED := 1 << 2
 const REFLECTION_SCALE := 0.5
-## How far the surface reaches behind the fish; the fog has swallowed it by then.
-const BACK_Z := -14.0
+## The mirror camera sees this much more than the main camera: waves bend
+## reflected rays past the edges of the main view.
+const MIRROR_OVERSCAN := 1.35
 
 var height := 1.0
 
@@ -27,12 +28,13 @@ func _ready() -> void:
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(_viewport)
-	_mirror_cam.cull_mask &= ~(LAYER_SURFACE | LAYER_ABOVE_WATER)
+	_mirror_cam.cull_mask &= ~(LAYER_SURFACE | LAYER_NOT_REFLECTED)
 	_viewport.add_child(_mirror_cam)
 	_mirror_cam.make_current()
 
 	_mat.shader = SHADER
 	_mat.set_shader_parameter("reflection", _viewport.get_texture())
+	_mat.set_shader_parameter("overscan", MIRROR_OVERSCAN)
 	_mesh.mesh = PlaneMesh.new()
 	_mesh.material_override = _mat
 	_mesh.layers = LAYER_SURFACE
@@ -40,21 +42,22 @@ func _ready() -> void:
 	add_child(_mesh)
 
 
-## Resizes the mirror image and the surface to the view. The environment is
-## copied without tonemapping and glow: the surface shows the mirror image in
-## HDR, and the main camera applies both once.
-func fit(view_size: Vector2, half_width: float, cam_dist: float, env: Environment) -> void:
-	_viewport.size = Vector2i((view_size * REFLECTION_SCALE).round()).maxi(1)
+## Spans the surface over the water, given as an xz rectangle.
+func set_extent(area: Rect2) -> void:
+	(_mesh.mesh as PlaneMesh).size = area.size
+	_mesh.position = Vector3(area.get_center().x, height, area.get_center().y)
+
+
+## Resizes the mirror image to the view. The environment is copied without
+## tonemapping and glow: the surface shows the mirror image in HDR, and the
+## main camera applies both once.
+func fit(view_size: Vector2, env: Environment) -> void:
+	_viewport.size = Vector2i((view_size * REFLECTION_SCALE * MIRROR_OVERSCAN).round()).maxi(1)
 	var mirror_env := env.duplicate() as Environment
 	mirror_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	mirror_env.glow_enabled = false
 	mirror_env.adjustment_enabled = false
 	_mirror_cam.environment = mirror_env
-	_mat.set_shader_parameter("fog_density", env.fog_density)
-
-	var front_z := cam_dist + 2.0
-	(_mesh.mesh as PlaneMesh).size = Vector2(half_width * 8.0 + 20.0, front_z - BACK_Z)
-	_mesh.position = Vector3(0.0, height, (front_z + BACK_Z) * 0.5)
 
 
 ## Places the mirror camera at the main camera's reflection in the surface.
@@ -65,7 +68,8 @@ func follow(camera: Camera3D) -> void:
 	var forward := -camera.global_basis.z
 	forward.y = -forward.y
 	_mirror_cam.global_transform = Transform3D(Basis.looking_at(forward), eye)
-	_mirror_cam.fov = camera.fov
+	var half_fov := deg_to_rad(camera.fov * 0.5)
+	_mirror_cam.fov = rad_to_deg(2.0 * atan(tan(half_fov) * MIRROR_OVERSCAN))
 	_mirror_cam.near = camera.near
 	_mirror_cam.far = camera.far
 	_mirror_cam.attributes = camera.attributes

@@ -66,8 +66,8 @@ class Spring:
 		return value
 
 
-## Swimming volume (half extents around the origin), set by the scene.
-var _bounds := Vector3(2.6, 1.1, 1.3)
+## Where the fish's centre may go, set by the scene.
+var _area := AABB(Vector3(-2.6, -1.1, -1.3), Vector3(5.2, 2.2, 2.6))
 
 var _mat := ShaderMaterial.new()
 var _body: MeshInstance3D
@@ -120,9 +120,15 @@ func _ready() -> void:
 
 
 ## The fish is not teleported: if it ends up outside, it swims back in.
-func set_bounds(half_extents: Vector3) -> void:
-	_bounds = half_extents
-	_target = _target.clamp(-_bounds, _bounds)
+func set_swim_area(area: AABB) -> void:
+	_area = area
+	_target = _target.clamp(_area.position, _area.end)
+	if _state != State.FEED:
+		_pick_target()
+
+
+func swim_area() -> AABB:
+	return _area
 
 
 func next_palette() -> void:
@@ -434,7 +440,7 @@ func _next_state() -> void:
 		_state_time = _rng.randf_range(0.6, 1.2)
 		# Roughly straight ahead; a dart never starts with a spin.
 		var ahead := (-basis.z * _rng.randf_range(1.5, 2.5)).rotated(Vector3.UP, _rng.randf_range(-0.5, 0.5))
-		_target = (position + ahead).clamp(-_bounds, _bounds)
+		_target = (position + ahead).clamp(_area.position, _area.end)
 	else:
 		_state = State.CRUISE
 		_state_time = _rng.randf_range(5.0, 10.0)
@@ -447,14 +453,16 @@ func _hover(duration: float) -> void:
 
 
 func _pick_target() -> void:
+	var center := _area.get_center()
+	var half := _area.size * 0.5
 	for attempt in 8:
-		var y := _rng.randf_range(-_bounds.y, _bounds.y)
+		var y := _rng.randf_range(-half.y, half.y)
 		# Usually head for the other half of the water column.
 		if _rng.randf() < 0.65:
-			y = (-1.0 if position.y > 0.0 else 1.0) * _rng.randf_range(0.3, 1.0) * _bounds.y
-		_target = Vector3(_rng.randf_range(-_bounds.x, _bounds.x), y, _rng.randf_range(-_bounds.z, _bounds.z))
+			y = (-1.0 if position.y > center.y else 1.0) * _rng.randf_range(0.3, 1.0) * half.y
+		_target = center + Vector3(_rng.randf_range(-half.x, half.x), y, _rng.randf_range(-half.z, half.z))
 		# Prefer long sideways runs, which show the fish in profile.
-		if absf(_target.x - position.x) > minf(1.5, _bounds.x):
+		if absf(_target.x - position.x) > minf(1.5, half.x):
 			return
 
 

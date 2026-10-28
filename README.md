@@ -1,13 +1,14 @@
 # Bettaquarium
 
-A life-size Siamese fighting fish (*Betta splendens*) swimming in dark water, built in Godot 4.
+A Siamese fighting fish (*Betta splendens*) in a small aquarium in a dark room, built in Godot 4.
 Everything — the fish, its fins, its colours and the way it moves — is generated in code. There are no models or textures.
 
 ![A royal blue and crimson halfmoon betta](docs/hero.png)
 
 ## Features
 
-- **Life-size.** The camera distance follows the window size and the screen's pixel density, so the fish is always about 4 cm long on your screen. A bigger window shows more water, not a bigger fish.
+- **Two views.** Close up, the fish is life-size: the camera distance follows the window size and the screen's pixel density, so the fish is always about 4 cm long on your screen. Press `V` and the camera pulls back to show the whole 40 × 25 × 25 cm tank with its sand bed, glass and lamp.
+- **Water surface from below.** Seen from below, the surface reflects all light: it is a rippling mirror of the water beneath, rendered by a second camera mirrored in the surface.
 - **Procedural fish.** The body is lofted from a hand-tuned profile of a real betta. The fins are ray-structured sheets that fork towards the edge, with scalloped or crowned margins.
 - **Shader-driven swimming.** A travelling body wave runs from behind the eyes out to the fin tips. The fins ripple, billow and trail behind the body on springs, so they overshoot and swing when the fish turns or stops.
 - **Behaviour.** The fish cruises, hovers and darts. Its eyes move independently and glance around. It breathes with its gill covers.
@@ -28,6 +29,7 @@ Or open `project.godot` in the Godot editor and press F5.
 
 | Key | Action |
 | --- | --- |
+| `V` | Switch between close-up and whole tank |
 | `F` | Drop food |
 | `C` | Cycle the preset palettes |
 | `2` | Random colour morph and fin type |
@@ -38,7 +40,9 @@ Or open `project.godot` in the Godot editor and press F5.
 
 | File | Contents |
 | --- | --- |
-| `main.gd` | Scene setup: environment, lights, light shafts, drifting particles, camera, life-size fitting |
+| `main.gd` | Scene setup: environment, lights, light shafts, drifting particles, the two camera views, life-size fitting |
+| `tank.gd` | The aquarium: glass, silicone, lamp, stand, sand bed, and the water as a fog volume |
+| `water_surface.gd` | Water surface seen from below: mirror camera and ripples |
 | `betta.gd` | Behaviour state machine, steering, feeding, eyes, mouth and gills; drives the shader |
 | `betta_mesh.gd` | Procedural body and fin mesh, shaped by a fin-type dictionary |
 | `betta_morphs.gd` | Preset palettes, colour morphs and fin types |

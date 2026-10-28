@@ -1,8 +1,16 @@
 shader_type spatial;
+// Fine aquarium sand. Grains are mapped along the axis the surface faces, so
+// the top and the cross-section behind the front pane both look right. The
+// top catches the caustics of the rippling surface.
 
 #include "res://shaders/caustics.gdshaderinc"
 
+uniform vec3 dark : source_color = vec3(0.22, 0.19, 0.15);
+uniform vec3 light : source_color = vec3(0.62, 0.56, 0.46);
+uniform float caustic_strength = 0.9;
+
 varying vec3 v_world;
+varying vec3 v_world_normal;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -16,17 +24,31 @@ float noise(vec2 p) {
 			mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+// Noise octave that fades to its average where it gets finer than a pixel.
+float octave(vec2 p, float scale) {
+	float detail = clamp(0.5 / max(length(fwidth(p * scale)), 1e-4) - 0.5, 0.0, 1.0);
+	return mix(0.5, noise(p * scale), detail);
+}
+
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 
 void fragment() {
-	float n = noise(v_world.xz * 1.5) * 0.5 + noise(v_world.xz * 12.0) * 0.3 + noise(v_world.xz * 90.0) * 0.2;
-	vec3 sand = mix(vec3(0.02, 0.02, 0.02), vec3(0.2, 0.17, 0.13), n);
-	float c = caustics(v_world.xz * 0.35, TIME * 0.8);
-	ALBEDO = sand;
-	ROUGHNESS = 0.9;
-	// Caustics only where the key light reaches.
-	float lit = smoothstep(8.0, 2.0, distance(v_world.xz, vec2(0.5, -1.0)));
-	EMISSION = sand * c * 2.0 * lit;
+	vec3 an = abs(v_world_normal);
+	bool is_top = an.y > max(an.x, an.z);
+	vec2 p = is_top ? v_world.xz : (an.z > an.x ? v_world.xy : v_world.zy);
+	float grain = octave(p, 1.3) * 0.45 + octave(p, 9.0) * 0.3 + octave(p, 60.0) * 0.25;
+	vec3 col = mix(dark, light, grain);
+	if (!is_top) {
+		// The cross-section is packed tighter and lies in the shade.
+		col *= 0.6;
+	}
+	ALBEDO = col;
+	ROUGHNESS = 0.92;
+	if (is_top) {
+		float c = caustics(v_world.xz * 0.3, TIME * 0.35);
+		EMISSION = col * c * caustic_strength;
+	}
 }

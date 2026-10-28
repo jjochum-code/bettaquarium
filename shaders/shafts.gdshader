@@ -7,7 +7,7 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabl
 global uniform float water_surface_y;
 
 uniform vec3 tint : source_color = vec3(0.5, 0.85, 1.0);
-uniform float strength = 0.09;
+uniform float strength = 0.05;
 
 varying float v_seed;
 varying float v_height;
