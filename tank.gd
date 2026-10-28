@@ -1,6 +1,6 @@
 extends Node3D
-## A rimless 40 x 25 x 25 cm tank on a dark stand, with a lamp above and a
-## sand bed. The water is a fog volume, so only the inside of the tank is
+## A rimless 40 x 25 x 25 cm tank on a dark stand, lit from the upper right,
+## with a sand bed. The water is a fog volume, so only the inside of the tank is
 ## murky and the room around it stays clear. Units: 1 = 2.5 cm.
 
 const WaterSurface := preload("res://water_surface.gd")
@@ -16,8 +16,15 @@ const SURFACE_Y := SIZE.y - 0.6
 const SAND_FRONT := 1.0
 const SAND_BACK := 1.7
 const SAND_BUMPS := 0.08
-const LAMP_Y := SIZE.y + 2.0
 const STAND_HEIGHT := 6.0
+## Light falls in from the upper right. Refraction bends it towards the
+## vertical, so the beams lean less in the water than the lamp in the air.
+const LIGHT_ANGLE_IN_WATER := 0.28
+const LIGHT_DISTANCE := 16.0
+const WATER_IOR := 1.333
+## Render layer for things that move. The reflection probe is captured once,
+## so they must stay out of it or they would hang frozen in the panes.
+const LAYER_DYNAMIC := 1 << 3
 
 
 ## The water volume inside the glass.
@@ -31,6 +38,12 @@ static func sand_height(x: float, z: float) -> float:
 	var back := clampf((inner.end.z - z) / inner.size.z, 0.0, 1.0)
 	var bumps := sin(x * 0.9 + z * 0.4) * 0.6 + sin(x * 2.3 - z * 1.7) * 0.4
 	return GLASS + lerpf(SAND_FRONT, SAND_BACK, back * back) + bumps * SAND_BUMPS
+
+
+## Direction the lamp's light travels in, above the water (Snell's law).
+static func light_direction() -> Vector3:
+	var in_air := asin(minf(sin(LIGHT_ANGLE_IN_WATER) * WATER_IOR, 1.0))
+	return Vector3(-sin(in_air), -cos(in_air), 0.0)
 
 
 ## Where a fish's centre may go, given the room its fins need.
@@ -49,16 +62,17 @@ func _ready() -> void:
 	_add_stand()
 	_add_sand()
 	_add_water()
+	_add_reflections()
 
 
 func _add_glass() -> void:
 	var half := SIZE * 0.5
 	var inner_z := SIZE.z - 2.0 * GLASS
-	# size, centre, axis of the pane's thickness
+	# size, centre, direction into the tank (also the axis of the thickness)
 	var panes := [
-		[Vector3(SIZE.x, SIZE.y, GLASS), Vector3(0.0, half.y, half.z - GLASS * 0.5), Vector3.BACK],
+		[Vector3(SIZE.x, SIZE.y, GLASS), Vector3(0.0, half.y, half.z - GLASS * 0.5), Vector3.FORWARD],
 		[Vector3(SIZE.x, SIZE.y, GLASS), Vector3(0.0, half.y, -half.z + GLASS * 0.5), Vector3.BACK],
-		[Vector3(GLASS, SIZE.y, inner_z), Vector3(half.x - GLASS * 0.5, half.y, 0.0), Vector3.RIGHT],
+		[Vector3(GLASS, SIZE.y, inner_z), Vector3(half.x - GLASS * 0.5, half.y, 0.0), Vector3.LEFT],
 		[Vector3(GLASS, SIZE.y, inner_z), Vector3(-half.x + GLASS * 0.5, half.y, 0.0), Vector3.RIGHT],
 		[Vector3(SIZE.x - 2.0 * GLASS, GLASS, inner_z), Vector3(0.0, GLASS * 0.5, 0.0), Vector3.UP],
 	]
@@ -67,7 +81,8 @@ func _add_glass() -> void:
 		mesh.size = pane[0]
 		var mat := ShaderMaterial.new()
 		mat.shader = GLASS_SHADER
-		mat.set_shader_parameter("thin_axis", pane[2])
+		mat.set_shader_parameter("thin_axis", (pane[2] as Vector3).abs())
+		mat.set_shader_parameter("inward", pane[2])
 		_add_box(mesh, mat, pane[1])
 
 
@@ -94,38 +109,18 @@ func _add_seams() -> void:
 		_add_box(mesh, mat, Vector3(x, GLASS, 0.0))
 
 
-## A slim LED bar on two legs resting on the side panes. It is the main light.
+## The lamp hangs above the tank to the upper right, out of view. It shines in
+## at an angle; see light_direction().
 func _add_lamp() -> void:
-	var body_mat := StandardMaterial3D.new()
-	body_mat.albedo_color = Color(0.05, 0.05, 0.055)
-	body_mat.metallic = 0.8
-	body_mat.roughness = 0.35
-	var body := BoxMesh.new()
-	body.size = Vector3(SIZE.x - 1.0, 0.3, 2.4)
-	_add_box(body, body_mat, Vector3(0.0, LAMP_Y, 0.0))
-
-	var led_mat := StandardMaterial3D.new()
-	led_mat.albedo_color = Color.BLACK
-	led_mat.emission_enabled = true
-	led_mat.emission = Color(0.85, 0.97, 1.0)
-	led_mat.emission_energy_multiplier = 4.0
-	var led := BoxMesh.new()
-	led.size = Vector3(SIZE.x - 1.6, 0.04, 1.6)
-	_add_box(led, led_mat, Vector3(0.0, LAMP_Y - 0.17, 0.0))
-
-	for x: float in [-SIZE.x * 0.5 + GLASS * 0.5, SIZE.x * 0.5 - GLASS * 0.5]:
-		var leg := BoxMesh.new()
-		leg.size = Vector3(0.25, LAMP_Y - SIZE.y, 0.6)
-		_add_box(leg, body_mat, Vector3(x, (LAMP_Y + SIZE.y) * 0.5, 0.0))
-
 	var light := SpotLight3D.new()
-	light.position = Vector3(0.0, LAMP_Y - 0.2, 0.0)
-	light.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	light.spot_range = 20.0
-	light.spot_angle = 55.0
+	var dir := light_direction()
+	light.position = interior().get_center() - dir * LIGHT_DISTANCE
+	light.basis = Basis.looking_at(dir)
+	light.spot_range = LIGHT_DISTANCE * 2.0
+	light.spot_angle = 38.0
 	light.spot_angle_attenuation = 0.8
 	light.light_color = Color(0.8, 1.0, 0.95)
-	light.light_energy = 9.0
+	light.light_energy = 20.0
 	light.light_volumetric_fog_energy = 1.0
 	light.shadow_enabled = true
 	# Full-strength reflections of the lamp glint harshly off the fish's back.
@@ -198,6 +193,22 @@ func _add_water() -> void:
 	water.position = inner.get_center()
 	water.material = mat
 	add_child(water)
+
+
+## The inside of the tank, seen by the panes where they act as mirrors.
+func _add_reflections() -> void:
+	var inner := interior()
+	var probe := ReflectionProbe.new()
+	# A little larger than the water, so the panes on its boundary are fully
+	# inside, not in the zone where the probe fades out.
+	probe.size = inner.size + Vector3.ONE * 2.0 * GLASS
+	probe.blend_distance = GLASS
+	probe.position = inner.get_center()
+	probe.box_projection = true
+	probe.interior = true
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.cull_mask &= ~(LAYER_DYNAMIC | WaterSurface.LAYER_SURFACE | WaterSurface.LAYER_NOT_REFLECTED)
+	add_child(probe)
 
 
 ## Tank parts never show in the mirror image of the water surface.

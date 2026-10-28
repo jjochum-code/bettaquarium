@@ -32,10 +32,13 @@ const FIN_ROOM_TOP := 0.45
 const FIN_ROOM_BOTTOM := 0.6
 const FIN_ROOM_SIDE := 1.1
 
-## The tank view frames the tank from the stand to the lamp, with this margin.
-const TANK_FRAME_MARGIN := 1.15
-## Eye height below the water line: the surface shows as a thin mirror band.
-const TANK_EYE_BELOW_SURFACE := 1.2
+## The tank view fits the front pane into the window, from just above the sand
+## line to the top edge, so the tank fills the screen.
+const TANK_FRAME_BOTTOM := 0.6
+const TANK_FRAME_TOP := Tank.SIZE.y + 0.2
+## Eye height below the water line, about mid-tank as one looks at an
+## aquarium: the surface shows as a mirror band.
+const TANK_EYE_BELOW_SURFACE := 4.0
 
 var _fish: Betta
 var _surface: WaterSurface
@@ -72,6 +75,7 @@ func _ready() -> void:
 
 	_fish = Betta.new()
 	add_child(_fish)
+	_set_layers(_fish, Tank.LAYER_DYNAMIC)
 	_build_camera()
 	get_viewport().size_changed.connect(_fit_view)
 	_fit_view()
@@ -89,9 +93,10 @@ func _process(delta: float) -> void:
 	var close_focus := _close_center + (_fish.position - _close_center) * Vector3(0.4, 0.4, 0.3)
 	var close_eye := _close_center + Vector3(sin(_time * 0.07) * 0.8,
 			0.3 + sin(_time * 0.05) * 0.2, _close_dist)
-	var tank_focus := Vector3(0.0, _tank_frame_center_y(), 0.0)
-	var tank_eye := Vector3(sin(_time * 0.05) * 0.6, Tank.SURFACE_Y - TANK_EYE_BELOW_SURFACE,
-			Tank.SIZE.z * 0.5 + _tank_dist)
+	var front := Tank.SIZE.z * 0.5
+	var tank_focus := Vector3(0.0, (TANK_FRAME_BOTTOM + TANK_FRAME_TOP) * 0.5, front)
+	var tank_eye := Vector3(sin(_time * 0.05) * 0.3, Tank.SURFACE_Y - TANK_EYE_BELOW_SURFACE,
+			front + _tank_dist)
 
 	_cam_focus = _cam_focus.lerp(close_focus.lerp(tank_focus, w), 1.0 - exp(-delta * 1.2))
 	_camera.position = close_eye.lerp(tank_eye, w)
@@ -118,15 +123,11 @@ func _fit_view() -> void:
 	_close_center.y = Tank.SURFACE_Y - SURFACE_IN_VIEW * _close_half_view.y
 	_close_center.z = Tank.interior().end.z - CLOSE_DEPTH_BEHIND_GLASS
 
-	var frame_half := Vector2(Tank.SIZE.x * 0.5, (Tank.LAMP_Y + Tank.STAND_HEIGHT * 0.3) * 0.5) * TANK_FRAME_MARGIN
+	var frame_half := Vector2(Tank.SIZE.x * 0.5, (TANK_FRAME_TOP - TANK_FRAME_BOTTOM) * 0.5)
 	_tank_dist = maxf(frame_half.y / tan_half, frame_half.x / (tan_half * aspect))
 
 	_surface.fit(size, _env)
 	_apply_swim_area()
-
-
-func _tank_frame_center_y() -> float:
-	return (Tank.LAMP_Y - Tank.STAND_HEIGHT * 0.3) * 0.5
 
 
 ## The whole tank in the tank view. Close up, the part of it in view: centred
@@ -230,10 +231,11 @@ func _build_environment() -> void:
 	add_child(world)
 
 
-## Soft fill from above and a back light; the lamp over the tank is the key light.
+## Soft fill from the lamp's direction and a back light; the lamp (tank.gd)
+## is the key light.
 func _build_lights() -> void:
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-70.0, 25.0, 0.0)
+	sun.basis = Basis.looking_at(Tank.light_direction())
 	sun.light_color = Color(0.8, 1.0, 0.95)
 	sun.light_energy = 0.45
 	sun.light_volumetric_fog_energy = 0.0
@@ -266,7 +268,7 @@ func _build_shafts() -> void:
 		quad.material = mat
 		var sheet := MeshInstance3D.new()
 		sheet.mesh = quad
-		sheet.rotation.z = -0.28 + rng.randf_range(-0.04, 0.04)
+		sheet.rotation.z = -Tank.LIGHT_ANGLE_IN_WATER + rng.randf_range(-0.04, 0.04)
 		# Hang the sheet so its lower top corner touches the surface; the shader
 		# cuts off what sticks out above.
 		var lean := sheet.rotation.z
@@ -315,6 +317,7 @@ func _build_particles() -> void:
 	process.turbulence_noise_scale = 2.0
 
 	var motes := GPUParticles3D.new()
+	motes.layers = Tank.LAYER_DYNAMIC
 	motes.position = water.get_center()
 	motes.amount = 600
 	motes.lifetime = 24.0
@@ -323,6 +326,13 @@ func _build_particles() -> void:
 	motes.process_material = process
 	motes.draw_pass_1 = quad
 	add_child(motes)
+
+
+func _set_layers(node: Node, layers: int) -> void:
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = layers
+	for child in node.get_children():
+		_set_layers(child, layers)
 
 
 func _build_camera() -> void:
