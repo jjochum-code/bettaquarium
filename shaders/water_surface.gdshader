@@ -9,12 +9,15 @@ render_mode unshaded, cull_disabled, fog_disabled, shadows_disabled;
 // The scene seen by the mirror camera, upside down, in linear HDR.
 uniform sampler2D reflection : filter_linear, repeat_disable;
 uniform float fog_density = 0.07;
-// Multiplies the physical wave speeds.
-uniform float wave_speed = 1.0;
+// Multiplies the physical wave speeds. Real ones read as nervous at this scale.
+uniform float wave_speed = 0.35;
 // Slope of each wave component.
-uniform float steepness = 0.012;
+uniform float steepness = 0.007;
 // Slow current from the filter, in units per second.
-uniform vec2 drift = vec2(0.04, 0.015);
+uniform vec2 drift = vec2(0.02, 0.008);
+// How many pixels apart neighbouring pixels may sample the mirror image.
+// Beyond that the image breaks up into flicker, so the distortion is damped.
+uniform float max_jump = 1.5;
 // Light scattered in the top layer of water where the lamp shines through.
 uniform vec3 sheen_color : source_color = vec3(0.45, 0.8, 0.9);
 uniform float sheen_strength = 0.12;
@@ -24,7 +27,7 @@ uniform float light_radius = 5.0;
 // Fish-space units: the fish is 1.7 units = 4.3 cm, so 1 unit = 2.5 cm.
 const float GRAVITY = 392.0;  // 9.81 m/s^2
 const float TENSION = 4.7;  // surface tension / density, 7.3e-5 m^3/s^2
-const int WAVE_COUNT = 12;
+const int WAVE_COUNT = 8;
 
 varying vec3 v_world;
 
@@ -35,7 +38,7 @@ float angular_frequency(float k) {
 }
 
 // Gradient of the height field, summed over wave components that spread out
-// in direction (golden angle) and shrink in wavelength from 4 units to ~0.1.
+// in direction (golden angle) and shrink in wavelength from 4 units to ~0.3.
 vec2 surface_gradient(vec2 p, float t, float pixel) {
 	vec2 grad = vec2(0.0);
 	float wavelength = 4.0;
@@ -44,10 +47,10 @@ vec2 surface_gradient(vec2 p, float t, float pixel) {
 		vec2 dir = vec2(cos(angle), sin(angle));
 		float k = TAU / wavelength;
 		// Ripples shorter than a few pixels would only shimmer.
-		float detail = clamp(wavelength / (4.0 * pixel) - 1.0, 0.0, 1.0);
+		float detail = clamp(wavelength / (10.0 * pixel) - 1.0, 0.0, 1.0);
 		float phase = k * dot(dir, p) - angular_frequency(k) * t * wave_speed + float(i) * 1.7;
 		grad += dir * (steepness * cos(phase) * detail);
-		wavelength *= 0.72;
+		wavelength *= 0.7;
 	}
 	return grad;
 }
@@ -70,10 +73,13 @@ void fragment() {
 	vec3 r = reflect(to_surface / max(dist, 1e-4), n);
 	vec3 m = vec3(r.x, -r.y, r.z);
 	vec4 clip = PROJECTION_MATRIX * VIEW_MATRIX * vec4(m, 0.0);
-	vec2 uv = SCREEN_UV;
+	vec2 offset = vec2(0.0);
 	if (clip.w > 1e-4) {
-		uv = clip.xy / clip.w * 0.5 + 0.5;
+		offset = clip.xy / clip.w * 0.5 + 0.5 - SCREEN_UV;
 	}
+	float jump = length(fwidth(offset)) / max(length(fwidth(SCREEN_UV)), 1e-6);
+	offset *= clamp(max_jump / max(jump, 1e-4), 0.0, 1.0);
+	vec2 uv = SCREEN_UV + offset;
 	uv = clamp(vec2(uv.x, 1.0 - uv.y), vec2(0.001), vec2(0.999));
 	vec3 mirror = texture(reflection, uv).rgb;
 
