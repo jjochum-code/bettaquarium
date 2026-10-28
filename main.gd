@@ -5,6 +5,7 @@ extends Node3D
 
 const Betta := preload("res://betta.gd")
 const Food := preload("res://food.gd")
+const WaterSurface := preload("res://water_surface.gd")
 
 ## Sand and plants. Off for now: the fish looks best against plain black.
 const SHOW_FLOOR := false
@@ -17,8 +18,17 @@ const FISH_LENGTH_UNITS := 1.7
 const FALLBACK_DPI := 160.0
 const FOV := 36.0
 const BASE_CAM_DIST := 4.6
+## Height of the water surface in the frame, at the fish's depth, as a fraction
+## of the half height above the centre. The rest above is surface, seen from below.
+const SURFACE_IN_VIEW := 0.56
+## Room the fins need above and below the fish's centre.
+const FIN_ROOM_TOP := 0.45
+const FIN_ROOM_BOTTOM := 0.6
 
 var _fish: Betta
+var _surface: WaterSurface
+var _shafts: Array[MeshInstance3D] = []
+var _motes: GPUParticles3D
 var _camera: Camera3D
 var _cam_attrs: CameraAttributesPractical
 var _cam_focus := Vector3.ZERO
@@ -27,6 +37,9 @@ var _env: Environment
 var _key_light: SpotLight3D
 ## Half the visible width and height of the water at the fish's depth.
 var _half_view := Vector2(3.0, 1.5)
+## Height the camera centres on; the swimming volume is centred on the origin.
+var _view_center_y := 0.0
+var _surface_y := 1.0
 var _time := 0.0
 
 
@@ -38,6 +51,8 @@ func _ready() -> void:
 		_build_floor()
 		_build_plants()
 	_build_particles()
+	_surface = WaterSurface.new()
+	add_child(_surface)
 	_fish = Betta.new()
 	add_child(_fish)
 	_build_camera()
@@ -48,9 +63,12 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	# Follow the fish only loosely, so it swims through the frame.
-	_cam_focus = _cam_focus.lerp(_fish.position * Vector3(0.4, 0.4, 0.3), 1.0 - exp(-delta * 1.2))
-	_camera.position = Vector3(sin(_time * 0.07) * 0.8, 0.3 + sin(_time * 0.05) * 0.2, _cam_dist)
+	var focus := _fish.position * Vector3(0.4, 0.4, 0.3) + Vector3(0.0, _view_center_y, 0.0)
+	_cam_focus = _cam_focus.lerp(focus, 1.0 - exp(-delta * 1.2))
+	_camera.position = Vector3(sin(_time * 0.07) * 0.8,
+			_view_center_y + 0.3 + sin(_time * 0.05) * 0.2, _cam_dist)
 	_camera.look_at(_cam_focus)
+	_surface.follow(_camera)
 
 	var dist := _camera.position.distance_to(_fish.position)
 	_cam_attrs.dof_blur_far_distance = dist + 1.5
@@ -68,12 +86,28 @@ func _fit_view() -> void:
 	_cam_dist = half_h / tan(deg_to_rad(FOV * 0.5))
 	_half_view = Vector2(half_w, half_h)
 
-	# The swimming volume is the visible area minus room for the fins.
-	_fish.set_bounds(Vector3(maxf(half_w - 1.1, 0.3), maxf(half_h - 0.6, 0.15), 1.3))
+	# The swimming volume spans from the bottom of the view to just below the
+	# surface, minus room for the fins, and is centred on the origin:
+	#   bottom: center - half_h + FIN_ROOM_BOTTOM = -half_y
+	#   top:    center + SURFACE_IN_VIEW * half_h - FIN_ROOM_TOP = half_y
+	_view_center_y = ((1.0 - SURFACE_IN_VIEW) * half_h + FIN_ROOM_TOP - FIN_ROOM_BOTTOM) * 0.5
+	_surface_y = _view_center_y + SURFACE_IN_VIEW * half_h
+	var half_y := maxf(_surface_y - FIN_ROOM_TOP, 0.15)
+	_fish.set_bounds(Vector3(maxf(half_w - 1.1, 0.3), half_y, 1.3))
+	RenderingServer.global_shader_parameter_set("water_surface_y", _surface_y)
+	_surface.height = _surface_y
+	for sheet in _shafts:
+		# Hang each leaning sheet so its lower top corner touches the surface;
+		# the shader cuts off what sticks out above.
+		var sheet_size := (sheet.mesh as QuadMesh).size
+		var lean := sheet.rotation.z
+		sheet.position.y = _surface_y - sheet_size.y * 0.5 * cos(lean) + sheet_size.x * 0.5 * absf(sin(lean))
+	_motes.position.y = _surface_y - (_motes.process_material as ParticleProcessMaterial).emission_box_extents.y
 
 	# Same look at any camera distance: the same fog on the fish, and a light
 	# pool that still covers the whole width, as bright as before.
 	_env.fog_density = 0.07 * BASE_CAM_DIST / _cam_dist
+	_surface.fit(size, half_w, _cam_dist, _env)
 	var spread := maxf(1.0, half_w / 3.0)
 	_key_light.position = Vector3(0.5, 9.0 * spread, -1.0)
 	_key_light.spot_range = 16.0 * spread
@@ -113,9 +147,9 @@ func _toggle_fullscreen() -> void:
 func _drop_food() -> void:
 	var pellet := Food.new()
 	var reach := maxf(_half_view.x - 0.8, 0.3)
-	pellet.surface_y = _half_view.y - 0.1
-	pellet.bottom_y = -_half_view.y - 0.5
-	pellet.position = Vector3(randf_range(-reach, reach), _half_view.y + 0.4, randf_range(-0.6, 0.6))
+	pellet.surface_y = _surface_y
+	pellet.bottom_y = _view_center_y - _half_view.y - 0.5
+	pellet.position = Vector3(randf_range(-reach, reach), _surface_y + 0.4, randf_range(-0.6, 0.6))
 	add_child(pellet)
 
 
@@ -215,6 +249,7 @@ func _build_shafts() -> void:
 		sheet.rotation.z = -0.28 + rng.randf_range(-0.04, 0.04)
 		sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sheet)
+		_shafts.append(sheet)
 
 
 func _build_floor() -> void:
@@ -324,6 +359,7 @@ func _build_particles() -> void:
 	process.turbulence_noise_scale = 2.0
 
 	var motes := GPUParticles3D.new()
+	_motes = motes
 	motes.amount = 1400
 	motes.lifetime = 24.0
 	motes.preprocess = 24.0
