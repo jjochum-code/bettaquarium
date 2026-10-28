@@ -19,7 +19,7 @@ uniform float steepness = 0.007;
 uniform vec2 drift = vec2(0.02, 0.008);
 // How many pixels apart neighbouring pixels may sample the mirror image.
 // Beyond that the image breaks up into flicker, so the distortion is damped.
-uniform float max_jump = 1.5;
+uniform float max_jump = 0.8;
 // Light scattered in the top layer of water where the lamp shines through.
 uniform vec3 sheen_color : source_color = vec3(0.45, 0.8, 0.9);
 uniform float sheen_strength = 0.12;

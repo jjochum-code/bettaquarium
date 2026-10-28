@@ -32,6 +32,12 @@ const FIN_ROOM_TOP := 0.45
 const FIN_ROOM_BOTTOM := 0.6
 const FIN_ROOM_SIDE := 1.1
 
+## Above this many pixels the 3D scene renders at a lower resolution and is
+## upscaled. At this budget a fullscreen Retina display renders in about 13 ms
+## on an M3 MacBook Air, safely inside 60 fps.
+const PIXEL_BUDGET := 2_600_000.0
+const MIN_RENDER_SCALE := 0.6
+
 ## The tank view fits the front pane into the window, from just above the sand
 ## line to the top edge, so the tank fills the screen.
 const TANK_FRAME_BOTTOM := 0.6
@@ -43,7 +49,6 @@ const TANK_EYE_BELOW_SURFACE := 4.0
 var _fish: Betta
 var _surface: WaterSurface
 var _camera: Camera3D
-var _cam_attrs: CameraAttributesPractical
 var _env: Environment
 var _time := 0.0
 
@@ -103,11 +108,6 @@ func _process(delta: float) -> void:
 	_camera.look_at(_cam_focus)
 	_surface.follow(_camera)
 
-	# Close up only the fish is sharp; the tank view keeps the whole tank in focus.
-	var dist := _camera.position.distance_to(_fish.position)
-	_cam_attrs.dof_blur_far_distance = dist + lerpf(1.5, 10.0, w)
-	_cam_attrs.dof_blur_near_distance = maxf(dist - lerpf(2.0, 10.0, w), 0.3)
-
 
 func _fit_view() -> void:
 	var size := get_viewport().get_visible_rect().size
@@ -126,8 +126,21 @@ func _fit_view() -> void:
 	var frame_half := Vector2(Tank.SIZE.x * 0.5, (TANK_FRAME_TOP - TANK_FRAME_BOTTOM) * 0.5)
 	_tank_dist = maxf(frame_half.y / tan_half, frame_half.x / (tan_half * aspect))
 
+	_fit_render_scale(size)
 	_surface.fit(size, _env)
 	_apply_swim_area()
+
+
+func _fit_render_scale(size: Vector2) -> void:
+	var viewport := get_viewport()
+	var render_scale := clampf(sqrt(PIXEL_BUDGET / maxf(size.x * size.y, 1.0)), MIN_RENDER_SCALE, 1.0)
+	viewport.scaling_3d_scale = render_scale
+	if render_scale >= 1.0:
+		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	elif OS.get_name() == "macOS":
+		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_METALFX_SPATIAL
+	else:
+		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
 
 
 ## The whole tank in the tank view. Close up, the part of it in view: centred
@@ -239,7 +252,6 @@ func _build_lights() -> void:
 	sun.light_color = Color(0.8, 1.0, 0.95)
 	sun.light_energy = 0.45
 	sun.light_volumetric_fog_energy = 0.0
-	sun.shadow_enabled = true
 	sun.light_specular = 0.3
 	add_child(sun)
 
@@ -335,17 +347,11 @@ func _set_layers(node: Node, layers: int) -> void:
 		_set_layers(child, layers)
 
 
+## No depth of field: at the subtle strength that suits the scene it was
+## hardly visible, and it cost a fifth of the frame.
 func _build_camera() -> void:
-	_cam_attrs = CameraAttributesPractical.new()
-	_cam_attrs.dof_blur_far_enabled = true
-	_cam_attrs.dof_blur_far_transition = 5.0
-	_cam_attrs.dof_blur_near_enabled = true
-	_cam_attrs.dof_blur_near_transition = 1.0
-	_cam_attrs.dof_blur_amount = 0.06
-
 	_camera = Camera3D.new()
 	_camera.fov = FOV
 	_camera.far = 200.0
-	_camera.attributes = _cam_attrs
 	add_child(_camera)
 	_camera.make_current()

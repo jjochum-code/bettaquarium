@@ -14,6 +14,9 @@ const REFLECTION_SCALE := 0.5
 ## The mirror camera sees this much more than the main camera: waves bend
 ## reflected rays past the edges of the main view.
 const MIRROR_OVERSCAN := 1.35
+## The ripples blur the mirror image, so it needs no more pixels than this,
+## however large the window.
+const MAX_MIRROR_PIXELS := 720_000.0
 
 var height := 1.0
 
@@ -27,6 +30,9 @@ func _ready() -> void:
 	_viewport.use_hdr_2d = true
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	# The ripples blur the mirror image far more than shadows or depth of
+	# field would show, so it is rendered without either.
+	_viewport.positional_shadow_atlas_size = 0
 	add_child(_viewport)
 	_mirror_cam.cull_mask &= ~(LAYER_SURFACE | LAYER_NOT_REFLECTED)
 	_viewport.add_child(_mirror_cam)
@@ -52,7 +58,9 @@ func set_extent(area: Rect2) -> void:
 ## tonemapping and glow: the surface shows the mirror image in HDR, and the
 ## main camera applies both once.
 func fit(view_size: Vector2, env: Environment) -> void:
-	_viewport.size = Vector2i((view_size * REFLECTION_SCALE * MIRROR_OVERSCAN).round()).maxi(1)
+	var size := view_size * REFLECTION_SCALE * MIRROR_OVERSCAN
+	size *= minf(1.0, sqrt(MAX_MIRROR_PIXELS / maxf(size.x * size.y, 1.0)))
+	_viewport.size = Vector2i(size.round()).maxi(1)
 	var mirror_env := env.duplicate() as Environment
 	mirror_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	mirror_env.glow_enabled = false
@@ -72,4 +80,3 @@ func follow(camera: Camera3D) -> void:
 	_mirror_cam.fov = rad_to_deg(2.0 * atan(tan(half_fov) * MIRROR_OVERSCAN))
 	_mirror_cam.near = camera.near
 	_mirror_cam.far = camera.far
-	_mirror_cam.attributes = camera.attributes

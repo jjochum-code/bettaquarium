@@ -1,6 +1,6 @@
 extends SceneTree
 ## Saves screenshots at fixed times, for looking at changes without watching.
-## Usage: godot --path . -s tools/snapshots.gd -- <out_dir> [near_surface] [tank]
+## Usage: godot --path . -s tools/snapshots.gd -- <out_dir> [near_surface] [tank] [fullscreen]
 ## near_surface steers the fish up to just below the water surface; tank
 ## switches to the tank view at the start.
 
@@ -21,6 +21,8 @@ func _init() -> void:
 	_tank_view = args.has("tank")
 	_main = (load("res://main.tscn") as PackedScene).instantiate()
 	root.add_child.call_deferred(_main)
+	if args.has("fullscreen"):
+		(func() -> void: root.mode = Window.MODE_FULLSCREEN).call_deferred()
 
 
 func _process(delta: float) -> bool:

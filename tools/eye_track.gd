@@ -3,7 +3,7 @@ extends SceneTree
 ## against a movie of the same run (see sparkles.py).
 ## Usage: godot --path . -s tools/eye_track.gd -- [seed] [switch]
 ## Switches turn one thing off to find the cause of flashing pixels: noeyes,
-## plaineyes, nofish, noglow, nodof, novolfog, nomsaa, nospec, noparticles.
+## plaineyes, nofish, noglow, novolfog, nomsaa, nospec, noparticles.
 
 const FRAMES := 120
 
@@ -53,9 +53,6 @@ func _apply_switch(switch: String) -> void:
 			fish._body.visible = false
 		"noglow":
 			_main._env.glow_enabled = false
-		"nodof":
-			_main._cam_attrs.dof_blur_far_enabled = false
-			_main._cam_attrs.dof_blur_near_enabled = false
 		"novolfog":
 			_main._env.volumetric_fog_enabled = false
 		"nomsaa":
