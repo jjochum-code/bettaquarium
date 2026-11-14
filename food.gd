@@ -2,8 +2,12 @@ extends Node3D
 ## A food pellet: drops in from above, floats at the surface for a moment,
 ## then sinks slowly. Fish find pellets through GROUP.
 
+const Rock := preload("res://rock.gd")
 const Tank := preload("res://tank.gd")
 const WaterSurface := preload("res://water_surface.gd")
+
+## Emitted when the pellet drops onto the water.
+signal landed
 
 const GROUP := "food"
 const RADIUS := 0.027
@@ -90,6 +94,7 @@ func _process(delta: float) -> void:
 		if position.y <= surface_y:
 			position.y = surface_y
 			_in_water = true
+			landed.emit()
 			_mesh.layers = Tank.LAYER_DYNAMIC
 			# Air pulled under by the splash bubbles back up.
 			var bubble := Color(0.8, 0.95, 1.0, 0.5)
@@ -105,7 +110,8 @@ func _process(delta: float) -> void:
 	position.x += sin(age * 0.7 + _wobble) * 0.03 * delta
 	_mesh.rotation += Vector3(0.4, 0.7, 0.3) * maxf(sinking, 0.2) * delta
 	velocity = (position - before) / delta
-	if position.y < bottom_y:
+	# Gone into the sand, or into a crevice of the stone.
+	if position.y < bottom_y or Rock.contains(position):
 		queue_free()
 
 

@@ -1,6 +1,7 @@
 extends Node3D
 ## A single betta: procedural mesh, shader-driven swimming and a small
-## cruise / hover / dart / feed state machine.
+## state machine: cruise, hover, dart, feed, come up for air, and bolt when
+## startled.
 
 const BettaMesh := preload("res://betta_mesh.gd")
 const BettaMorphs := preload("res://betta_morphs.gd")
@@ -8,9 +9,16 @@ const Food := preload("res://food.gd")
 const BODY_SHADER := preload("res://shaders/betta.gdshader")
 const EYE_SHADER := preload("res://shaders/eye.gdshader")
 
-enum State { CRUISE, HOVER, DART, FEED }
+## Emitted when the mouth breaks the surface to take a gulp of air.
+signal gulped(at: Vector3)
+## Spent air leaving through the gills after a gulp.
+signal exhaled(at: Vector3)
+
+enum State { CRUISE, HOVER, DART, FEED, BREATHE, FLEE }
 ## Approach, pause briefly to aim, lunge with the mouth opening, chew.
 enum Feed { APPROACH, AIM, STRIKE, CHEW }
+## Up to the surface, gulp air there, then back down.
+enum Surfacing { RISE, AT_SURFACE, DIVE }
 
 ## Tip of the snout, in fish space.
 const MOUTH := Vector3(0.0, 0.045, -0.5)
@@ -26,6 +34,15 @@ const NOTICE_TIME := 0.3
 const EYE_RADIUS := 0.028
 ## How far an eye can turn away from its resting direction, in radians.
 const EYE_RANGE := 0.25
+
+## Bettas breathe air with their labyrinth organ as well as with their gills.
+const BREATH_INTERVAL := Vector2(25.0, 55.0)
+const GULP_TIME := 0.35
+## The mouth stops this far below the surface: the lips just break it.
+const LIPS_BELOW_SURFACE := 0.02
+
+const FLEE_SPEED := 3.2
+const FLEE_TIME := 1.1
 
 const MAX_DELTA := 0.05
 ## Speed at which the swimming animation reaches full intensity.
@@ -66,8 +83,17 @@ class Spring:
 		return value
 
 
+## Set by the scene. Without a surface the fish never comes up for air.
+var surface_y := INF
+
 ## Where the fish's centre may go, set by the scene.
 var _area := AABB(Vector3(-2.6, -1.1, -1.3), Vector3(5.2, 2.2, 2.6))
+## Never left, even when bolting: the water, less the room the fins need.
+var _bounds := AABB(Vector3(-100.0, -100.0, -100.0), Vector3(200.0, 200.0, 200.0))
+## Something solid to swim around: an ellipsoid, already widened by the room
+## the fins need. Zero radii for none.
+var _obstacle_center := Vector3.ZERO
+var _obstacle_radii := Vector3.ZERO
 
 var _mat := ShaderMaterial.new()
 var _body: MeshInstance3D
@@ -84,6 +110,10 @@ var _aim_time := 0.0
 ## A fast strike can carry the mouth past the pellet within one frame, so
 ## capture is tested along the path since the last frame.
 var _prev_mouth := Vector3.ZERO
+var _surfacing := Surfacing.RISE
+var _surfacing_time := 0.0
+var _surface_spot := Vector3.ZERO
+var _breath_timer := 0.0
 
 var _time := 0.0
 var _yaw := PI * 0.5
@@ -117,6 +147,7 @@ func _ready() -> void:
 
 	_pick_target()
 	_state_time = 6.0
+	_breath_timer = _rng.randf_range(BREATH_INTERVAL.x, BREATH_INTERVAL.y) * 0.5
 
 
 ## The fish is not teleported: if it ends up outside, it swims back in.
@@ -129,6 +160,32 @@ func set_swim_area(area: AABB) -> void:
 
 func swim_area() -> AABB:
 	return _area
+
+
+func set_bounds(bounds: AABB) -> void:
+	_bounds = bounds
+
+
+func set_obstacle(center: Vector3, radii: Vector3) -> void:
+	_obstacle_center = center
+	_obstacle_radii = radii
+
+
+## Something touched the glass right by the fish: it bolts away from that
+## point, turning sharply first.
+func startle(from: Vector3) -> void:
+	var away := position - from
+	away.y *= 0.3
+	if away.length() < 0.2:
+		away = basis.x * (1.0 if _rng.randf() < 0.5 else -1.0)
+	away = away.normalized()
+	var dir := (away + Vector3(0.0, _rng.randf_range(-0.3, 0.3), 0.0)).normalized()
+	_target = _flee_target(dir)
+	if _target.distance_to(position) < 1.5:
+		# Cornered: go along the glass instead.
+		_target = _flee_target(Vector3(-dir.x, dir.y, -dir.z).cross(Vector3.UP).normalized())
+	_state = State.FLEE
+	_state_time = FLEE_TIME
 
 
 func next_palette() -> void:
@@ -192,8 +249,9 @@ func _process(delta: float) -> void:
 	_time += delta
 	_state_time -= delta
 
+	_breath_timer -= delta
 	var food := _nearest_food()
-	if food != null and _state != State.FEED:
+	if food != null and _state != State.FEED and _state != State.FLEE:
 		_state = State.FEED
 		_set_feed(Feed.APPROACH)
 	var remaining := _update_target(food, delta)
@@ -215,6 +273,11 @@ func _update_target(food: Food, delta: float) -> float:
 				# Lead the strike: aim where the sinking pellet will be on arrival.
 				_target += food.velocity * food.position.distance_to(mouth) / STRIKE_SPEED
 			return _target.distance_to(mouth)
+	elif _state == State.BREATHE:
+		return _update_surfacing(delta)
+	elif _state == State.FLEE:
+		if _state_time <= 0.0 or position.distance_to(_target) < 0.4:
+			_hover(_rng.randf_range(1.0, 2.5))
 	elif _state_time <= 0.0 or (_state != State.HOVER and position.distance_to(_target) < 0.7):
 		_next_state()
 	return position.distance_to(_target)
@@ -228,6 +291,37 @@ func _steering(remaining: float) -> Steering:
 		State.DART:
 			s.speed = 1.5
 			s.turn_rate = 1.4
+		State.FLEE:
+			s.speed = minf(FLEE_SPEED, 0.6 + remaining * 2.5)
+			s.accel = 14.0
+			s.decel = 6.0
+			s.turn_rate = 6.0
+			s.turn_gain = 8.0
+			s.turn_ease = 14.0
+			s.tight_turn_speed = 0.6
+			s.pitch_rate = 2.5
+			s.wander = 0.0
+		State.BREATHE:
+			s.turn_rate = 1.6
+			s.turn_gain = 2.5
+			s.turn_ease = 3.0
+			s.tight_turn_speed = 0.2
+			s.max_pitch = 1.15
+			s.pitch_rate = 1.2
+			s.wander = 0.0
+			s.decel = 2.5
+			match _surfacing:
+				Surfacing.RISE:
+					s.speed = clampf((remaining - 0.05) * 1.2, 0.1, 0.8)
+				Surfacing.AT_SURFACE:
+					s.speed = 0.0
+				Surfacing.DIVE:
+					# Tip the head down first; swimming on nose-up would only
+					# push the mouth out of the water.
+					s.speed = 1.0 * clampf(1.0 - _pitch / 0.4, 0.05, 1.0)
+					s.accel = 4.0
+					s.max_pitch = 1.0
+					s.pitch_rate = 2.2
 		State.FEED:
 			s.turn_rate = 2.2
 			s.turn_gain = 3.0
@@ -259,8 +353,15 @@ func _steer(s: Steering, delta: float) -> void:
 	var want_yaw_vel := sin(_time * 0.5) * 0.12
 	var want_pitch := sin(_time * 0.4) * 0.12
 	var chewing := _state == State.FEED and _feed == Feed.CHEW
-	if _state != State.HOVER and not chewing and to_target.length() > 0.01:
-		var dir := to_target.normalized()
+	var at_surface := _state == State.BREATHE and _surfacing == Surfacing.AT_SURFACE
+	if at_surface:
+		# Hold still, head up, the lips at the surface.
+		want_pitch = _pitch
+		want_yaw_vel = 0.0
+		var mouth := to_global(MOUTH)
+		position.y += (_surface_spot.y - mouth.y) * _damp(6.0, delta)
+	elif _state != State.HOVER and not chewing and to_target.length() > 0.01:
+		var dir := _around_obstacle(to_target.normalized())
 		var yaw_err := wrapf(atan2(-dir.x, -dir.z) - _yaw, -PI, PI)
 		want_yaw_vel = clampf(yaw_err * s.turn_gain, -s.turn_rate, s.turn_rate)
 		# Ease off through tight turns instead of pivoting at full speed.
@@ -291,13 +392,17 @@ func _steer(s: Steering, delta: float) -> void:
 	var roll := clampf(_yaw_vel * 0.12, -0.25, 0.25)
 	basis = Basis.from_euler(Vector3(_pitch, _yaw, roll))
 	position += -basis.z * _speed * delta
-	position.y += sin(_time * 0.9) * 0.12 * delta
+	if not at_surface:
+		position.y += sin(_time * 0.9) * 0.12 * delta
+	position = _push_out_of_obstacle(position).clamp(_bounds.position, _bounds.end)
 
 
 ## Feeds the body wave, fin motion and head sway to the shader.
 func _animate_swimming(delta: float) -> void:
 	var pace := clampf(_speed / FULL_PACE_SPEED, 0.0, 1.0)
-	_swim_phase += delta * lerpf(2.5, 13.0, pace)
+	# Bolting: the tail beats faster and harder than in any normal swimming.
+	var burst := clampf((_speed - FULL_PACE_SPEED) / (FLEE_SPEED - FULL_PACE_SPEED), 0.0, 1.0)
+	_swim_phase += delta * (lerpf(2.5, 13.0, pace) + burst * 9.0)
 	_pect_phase += delta * lerpf(9.0, 4.0, pace)
 
 	var drag_target := Vector3(-_yaw_vel * 0.1, _pitch_vel * 0.1 - 0.05 * (1.0 - pace), _speed * 0.05)
@@ -307,7 +412,7 @@ func _animate_swimming(delta: float) -> void:
 	# At rest the trunk keeps flexing slowly from side to side.
 	var idle_flex := (sin(_time * 0.9) * 0.05 + sin(_time * 0.37) * 0.03) * (1.0 - pace)
 	_mat.set_shader_parameter("swim_phase", _swim_phase)
-	_mat.set_shader_parameter("swim_amp", lerpf(0.02, 0.075, pace) + absf(_yaw_vel) * 0.012)
+	_mat.set_shader_parameter("swim_amp", lerpf(0.02, 0.075, pace) + burst * 0.03 + absf(_yaw_vel) * 0.012)
 	_mat.set_shader_parameter("bend", clampf(-_yaw_vel * 0.2 + idle_flex, -0.35, 0.35))
 	_mat.set_shader_parameter("bend_v", clampf(_pitch_vel * 0.25, -0.3, 0.3))
 	_mat.set_shader_parameter("pect_phase", _pect_phase)
@@ -411,6 +516,10 @@ func _update_mouth(remaining: float, delta: float) -> void:
 				var chomp := maxf(sin(_feed_time / CHEW_TIME * 3.0 * TAU), 0.0)
 				want_mouth = 0.3 * chomp
 				want_gill = 0.3 + 0.4 * chomp
+	elif _state == State.BREATHE and _surfacing == Surfacing.AT_SURFACE:
+		# One wide gulp, then the gills flare as the old air goes out.
+		want_mouth = 1.0 if _surfacing_time < GULP_TIME * 0.6 else 0.1
+		want_gill = 0.2 if _surfacing_time < GULP_TIME * 0.6 else 0.7
 	_mouth_open = lerpf(_mouth_open, want_mouth, _damp(25.0, delta))
 	_gill_open = lerpf(_gill_open, want_gill, _damp(12.0, delta))
 	_mat.set_shader_parameter("mouth_open", _mouth_open)
@@ -432,6 +541,9 @@ func _nearest_food() -> Food:
 
 
 func _next_state() -> void:
+	if surface_y < INF and _breath_timer <= 0.0:
+		_come_up_for_air()
+		return
 	var r := _rng.randf()
 	if _state != State.HOVER and r < 0.35:
 		_hover(_rng.randf_range(1.5, 4.5))
@@ -445,6 +557,92 @@ func _next_state() -> void:
 		_state = State.CRUISE
 		_state_time = _rng.randf_range(5.0, 10.0)
 		_pick_target()
+
+
+## Up to the surface, a little ahead of where the fish is now.
+func _come_up_for_air() -> void:
+	_state = State.BREATHE
+	_surfacing = Surfacing.RISE
+	_surfacing_time = 0.0
+	var spot := position - basis.z * 0.8
+	spot.x = clampf(spot.x, _area.position.x, _area.end.x)
+	spot.z = clampf(spot.z, _area.position.z, _area.end.z)
+	spot.y = surface_y - LIPS_BELOW_SURFACE
+	_surface_spot = spot
+
+
+## Returns the distance still to cover, from the mouth while rising.
+func _update_surfacing(delta: float) -> float:
+	_surfacing_time += delta
+	var mouth := to_global(MOUTH)
+	match _surfacing:
+		Surfacing.RISE:
+			_target = _surface_spot
+			var near := Vector2(mouth.x - _surface_spot.x, mouth.z - _surface_spot.z).length() < 0.35
+			if mouth.y > _surface_spot.y - 0.04 and near:
+				_surfacing = Surfacing.AT_SURFACE
+				_surfacing_time = 0.0
+				_surface_spot = Vector3(mouth.x, _surface_spot.y, mouth.z)
+				gulped.emit(mouth)
+			elif _surfacing_time > 12.0:
+				_dive()
+			return _target.distance_to(mouth)
+		Surfacing.AT_SURFACE:
+			if _surfacing_time > GULP_TIME:
+				for side: float in [-1.0, 1.0]:
+					exhaled.emit(to_global(Vector3(side * 0.08, 0.0, -0.28)))
+				_breath_timer = _rng.randf_range(BREATH_INTERVAL.x, BREATH_INTERVAL.y)
+				_dive()
+		Surfacing.DIVE:
+			if _surfacing_time > 2.5 or position.distance_to(_target) < 0.4:
+				_state = State.CRUISE
+				_state_time = _rng.randf_range(4.0, 8.0)
+				_pick_target()
+	return position.distance_to(_target)
+
+
+## Head down and away from the surface.
+func _dive() -> void:
+	_surfacing = Surfacing.DIVE
+	_surfacing_time = 0.0
+	var ahead := -basis.z
+	ahead.y = 0.0
+	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+	_target = (position + ahead * 1.0 + Vector3.DOWN * _rng.randf_range(1.5, 2.2)).clamp(
+			_area.position, _area.end)
+
+
+func _flee_target(dir: Vector3) -> Vector3:
+	return (position + dir * 3.5).clamp(_bounds.position, _bounds.end)
+
+
+## Bends the heading around the obstacle when it lies ahead and close.
+func _around_obstacle(dir: Vector3) -> Vector3:
+	if _obstacle_radii == Vector3.ZERO:
+		return dir
+	var q := (position - _obstacle_center) / _obstacle_radii
+	var dist := q.length()
+	if dist > 1.6 or dist < 1e-3:
+		return dir
+	var away := (q / _obstacle_radii).normalized()
+	if dir.dot(away) > 0.3:
+		return dir
+	var push := clampf((1.6 - dist) / 0.6, 0.0, 1.0)
+	return (dir + away * push * 1.5).normalized()
+
+
+func _inside_obstacle(p: Vector3) -> bool:
+	return _obstacle_radii != Vector3.ZERO and ((p - _obstacle_center) / _obstacle_radii).length() < 1.0
+
+
+func _push_out_of_obstacle(p: Vector3) -> Vector3:
+	if _obstacle_radii == Vector3.ZERO:
+		return p
+	var q := (p - _obstacle_center) / _obstacle_radii
+	var dist := q.length()
+	if dist >= 1.0 or dist < 1e-3:
+		return p
+	return _obstacle_center + q / dist * _obstacle_radii
 
 
 func _hover(duration: float) -> void:
@@ -461,9 +659,13 @@ func _pick_target() -> void:
 		if _rng.randf() < 0.65:
 			y = (-1.0 if position.y > center.y else 1.0) * _rng.randf_range(0.3, 1.0) * half.y
 		_target = center + Vector3(_rng.randf_range(-half.x, half.x), y, _rng.randf_range(-half.z, half.z))
+		if _inside_obstacle(_target):
+			continue
 		# Prefer long sideways runs, which show the fish in profile.
 		if absf(_target.x - position.x) > minf(1.5, half.x):
 			return
+	if _inside_obstacle(_target):
+		_target = _push_out_of_obstacle(_target)
 
 
 ## Frame-rate independent smoothing factor for lerp().

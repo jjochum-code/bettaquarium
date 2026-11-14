@@ -9,6 +9,11 @@ uniform vec3 dark : source_color = vec3(0.22, 0.19, 0.15);
 uniform vec3 light : source_color = vec3(0.62, 0.56, 0.46);
 uniform float caustic_strength = 0.9;
 
+// The stone on the sand: its foot is in its own shadow and blocks the light
+// scattered in from the sides.
+global uniform vec3 rock_center;
+global uniform vec3 rock_extents;
+
 varying vec3 v_world;
 varying vec3 v_world_normal;
 
@@ -45,10 +50,13 @@ void fragment() {
 		// The cross-section is packed tighter and lies in the shade.
 		col *= 0.6;
 	}
+	vec2 around = (v_world.xz - rock_center.xz) / rock_extents.xz;
+	float contact = smoothstep(0.85, 1.45, length(around));
+	col *= mix(0.4, 1.0, contact);
 	ALBEDO = col;
 	ROUGHNESS = 0.92;
 	if (is_top) {
 		float c = caustics(v_world.xz * 0.3, TIME * 0.35);
-		EMISSION = col * c * caustic_strength;
+		EMISSION = col * c * caustic_strength * contact;
 	}
 }

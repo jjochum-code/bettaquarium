@@ -17,6 +17,10 @@ const MIRROR_OVERSCAN := 1.35
 ## The ripples blur the mirror image, so it needs no more pixels than this,
 ## however large the window.
 const MAX_MIRROR_PIXELS := 720_000.0
+## Rings spreading from where something touched the surface. The shader has
+## room for this many at once; a new one replaces the oldest.
+const MAX_RIPPLES := 4
+const RIPPLE_LIFETIME := 3.0
 
 var height := 1.0
 
@@ -24,6 +28,8 @@ var _mesh := MeshInstance3D.new()
 var _mat := ShaderMaterial.new()
 var _viewport := SubViewport.new()
 var _mirror_cam := Camera3D.new()
+## x, z, age in seconds, strength.
+var _ripples := PackedVector4Array()
 
 
 func _ready() -> void:
@@ -46,6 +52,24 @@ func _ready() -> void:
 	_mesh.layers = LAYER_SURFACE
 	_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_mesh)
+
+
+func _process(delta: float) -> void:
+	for i in range(_ripples.size() - 1, -1, -1):
+		_ripples[i].z += delta
+		if _ripples[i].z > RIPPLE_LIFETIME:
+			_ripples.remove_at(i)
+	var padded := _ripples.duplicate()
+	padded.resize(MAX_RIPPLES)
+	_mat.set_shader_parameter("ripples", padded)
+
+
+## Starts a ring of ripples where something touched the surface. Strength 1
+## is a fish taking a gulp of air.
+func add_ripple(at: Vector3, strength := 1.0) -> void:
+	if _ripples.size() >= MAX_RIPPLES:
+		_ripples.remove_at(0)
+	_ripples.append(Vector4(at.x, at.z, 0.0, strength))
 
 
 ## Spans the surface over the water, given as an xz rectangle.

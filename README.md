@@ -11,7 +11,7 @@ Everything — the fish, its fins, its colours and the way it moves — is gener
 - **Water surface from below.** Seen from below, the surface reflects all light: it is a rippling mirror of the water beneath, rendered by a second camera mirrored in the surface.
 - **Procedural fish.** The body is lofted from a hand-tuned profile of a real betta. The fins are ray-structured sheets that fork towards the edge, with scalloped or crowned margins.
 - **Shader-driven swimming.** A travelling body wave runs from behind the eyes out to the fin tips. The fins ripple, billow and trail behind the body on springs, so they overshoot and swing when the fish turns or stops.
-- **Behaviour.** The fish cruises, hovers and darts. Its eyes move independently and glance around. It breathes with its gill covers.
+- **Behaviour.** The fish cruises, hovers and darts. Its eyes move independently and glance around. It breathes with its gill covers, and every so often it rises to gulp air at the surface, sending out a ring of ripples. Click the fish and it bolts. It swims around the stone on the sand.
 - **Feeding.** Drop a pellet and the fish notices it, approaches, pauses to aim, then strikes with its mouth opening and chews.
 - **Real colour morphs and fin types.** Halfmoon, rosetail, delta, veiltail, crowntail, double tail, plakat and others, in colours such as royal blue, red dragon, mustard gas, koi, butterfly and cellophane. They are combined the way they occur in the hobby.
 
@@ -35,13 +35,17 @@ Or open `project.godot` in the Godot editor and press F5.
 | `2` | Random colour morph and fin type |
 | `Cmd+F` / `F11` | Toggle fullscreen |
 | `Esc` | Quit |
+| Click on the fish | Startle it |
 
 ## How it is built
 
 | File | Contents |
 | --- | --- |
 | `main.gd` | Scene setup: environment, lights, light shafts, drifting particles, the two camera views, life-size fitting |
-| `tank.gd` | The aquarium: glass that mirrors the inside where light cannot get out, sand bed, lamp, and the water as a fog volume |
+| `tank.gd` | The aquarium: glass that mirrors the inside where light cannot get out, backlit frosted background, sand bed, lamp, and the water as a fog volume |
+| `room.gd` | The wall behind the tank, faintly lit by the lamp and the water |
+| `rock.gd` | Procedural stone: an ellipsoid cut into fracture faces, with noise, crevices and quartz veins |
+| `bubbles.gd` | Bubbles of spent air rising from the gills |
 | `water_surface.gd` | Water surface seen from below: mirror camera and ripples |
 | `betta.gd` | Behaviour state machine, steering, feeding, eyes, mouth and gills; drives the shader |
 | `betta_mesh.gd` | Procedural body and fin mesh, shaped by a fin-type dictionary |

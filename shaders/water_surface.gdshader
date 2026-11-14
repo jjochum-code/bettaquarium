@@ -30,6 +30,13 @@ uniform float light_radius = 8.0;
 const float GRAVITY = 392.0;  // 9.81 m/s^2
 const float TENSION = 4.7;  // surface tension / density, 7.3e-5 m^3/s^2
 const int WAVE_COUNT = 8;
+const int MAX_RIPPLES = 4;
+// Ripple rings: speed of the ring, wavelength and width of the wave train.
+const float RIPPLE_SPEED = 2.2;
+const float RIPPLE_WAVELENGTH = 0.3;
+
+// x, z, age in seconds, strength (0 for an unused slot).
+uniform vec4 ripples[MAX_RIPPLES];
 
 varying vec3 v_world;
 
@@ -57,6 +64,32 @@ vec2 surface_gradient(vec2 p, float t, float pixel) {
 	return grad;
 }
 
+// Slope of the rings spreading from where something touched the surface: a
+// short wave train on an expanding circle, flattening as it spreads and dies.
+vec2 ripple_gradient(vec2 p, float pixel) {
+	vec2 grad = vec2(0.0);
+	float detail = clamp(RIPPLE_WAVELENGTH / (10.0 * pixel) - 1.0, 0.0, 1.0);
+	for (int i = 0; i < MAX_RIPPLES; i++) {
+		vec4 rp = ripples[i];
+		if (rp.w <= 0.0) {
+			continue;
+		}
+		vec2 d = p - rp.xy;
+		float r = length(d);
+		if (r < 1e-3) {
+			continue;
+		}
+		float age = rp.z;
+		float x = r - RIPPLE_SPEED * age;
+		float width = 0.15 + 0.25 * age;
+		float train = exp(-x * x / (width * width));
+		float fade = exp(-age * 1.3) / sqrt(1.0 + r * 3.0);
+		float slope = -sin(x * TAU / RIPPLE_WAVELENGTH) * train * fade * 0.06 * rp.w;
+		grad += d / r * slope * detail;
+	}
+	return grad;
+}
+
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -64,7 +97,7 @@ void vertex() {
 void fragment() {
 	vec2 p = v_world.xz - drift * TIME;
 	float pixel = max(length(fwidth(v_world.xz)), 1e-5);
-	vec2 grad = surface_gradient(p, TIME, pixel);
+	vec2 grad = surface_gradient(p, TIME, pixel) + ripple_gradient(v_world.xz, pixel);
 	vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
 
 	// Reflect the view ray off the rippled surface, then mirror it back across

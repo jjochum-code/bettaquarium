@@ -24,3 +24,11 @@ water_surface_y={
 "type": "float",
 "value": 1.0
 }
+rock_center={
+"type": "vec3",
+"value": Vector3(0, -100, 0)
+}
+rock_extents={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}

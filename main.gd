@@ -2,11 +2,16 @@ extends Node3D
 ## Builds the whole scene in code: the tank, environment, lights, light shafts,
 ## drifting particles, the fish and the camera.
 ## Keys: V view, F food, C next palette, 2 random look, Cmd+F / F11 fullscreen, Esc quit.
+## Clicking the fish startles it.
 
 const Betta := preload("res://betta.gd")
+const Bubbles := preload("res://bubbles.gd")
 const Food := preload("res://food.gd")
+const Rock := preload("res://rock.gd")
+const Room := preload("res://room.gd")
 const Tank := preload("res://tank.gd")
 const WaterSurface := preload("res://water_surface.gd")
+const MOTES_SHADER := preload("res://shaders/motes.gdshader")
 
 ## CLOSE: the fish life-size, seen through the front pane just below the
 ## surface. TANK: the whole aquarium in the dark room.
@@ -23,7 +28,7 @@ const FISH_LENGTH_UNITS := 1.7
 const FALLBACK_DPI := 160.0
 ## Height of the water surface in the close view, at the fish's depth, as a
 ## fraction of the half height above the centre.
-const SURFACE_IN_VIEW := 0.56
+const SURFACE_IN_VIEW := 0.36
 ## The close view keeps the fish in a slab this far behind the front pane.
 const CLOSE_DEPTH_BEHIND_GLASS := 2.2
 const CLOSE_HALF_DEPTH := 1.3
@@ -48,6 +53,7 @@ const TANK_EYE_BELOW_SURFACE := 4.0
 
 var _fish: Betta
 var _surface: WaterSurface
+var _bubbles: Bubbles
 var _camera: Camera3D
 var _env: Environment
 var _time := 0.0
@@ -65,7 +71,9 @@ var _tank_dist := 25.0
 
 
 func _ready() -> void:
+	add_child(Room.new())
 	add_child(Tank.new())
+	add_child(Rock.new())
 	_build_environment()
 	_build_lights()
 	_build_shafts()
@@ -78,9 +86,18 @@ func _ready() -> void:
 	_surface.set_extent(Rect2(water.position.x, water.position.z, water.size.x, water.size.z))
 	RenderingServer.global_shader_parameter_set("water_surface_y", Tank.SURFACE_Y)
 
+	_bubbles = Bubbles.new()
+	add_child(_bubbles)
+
 	_fish = Betta.new()
 	add_child(_fish)
 	_set_layers(_fish, Tank.LAYER_DYNAMIC)
+	_fish.surface_y = Tank.SURFACE_Y
+	# Going up for air takes the fish closer to the surface than it swims.
+	_fish.set_bounds(Tank.swim_area(0.15, FIN_ROOM_BOTTOM, FIN_ROOM_SIDE))
+	_fish.set_obstacle(Rock.center(), Rock.extents() + Vector3.ONE * FIN_ROOM_SIDE * 0.6)
+	_fish.gulped.connect(func(at: Vector3) -> void: _surface.add_ripple(at, 1.0))
+	_fish.exhaled.connect(func(at: Vector3) -> void: _bubbles.release(at, 0.022))
 	_build_camera()
 	get_viewport().size_changed.connect(_fit_view)
 	_fit_view()
@@ -165,6 +182,10 @@ func _apply_swim_area() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	var click := event as InputEventMouseButton
+	if click != null and click.pressed and click.button_index == MOUSE_BUTTON_LEFT:
+		_poke(click.position)
+		return
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
@@ -188,6 +209,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().quit()
 
 
+## A click on the fish is a finger tapping the glass in front of it.
+func _poke(at: Vector2) -> void:
+	if _camera.is_position_behind(_fish.position):
+		return
+	var dist := _camera.global_position.distance_to(_fish.position)
+	var px_per_unit := get_viewport().get_visible_rect().size.y / (2.0 * dist * tan(deg_to_rad(FOV * 0.5)))
+	# About the fish's half length, fins included.
+	if at.distance_to(_camera.unproject_position(_fish.position)) > 0.9 * px_per_unit:
+		return
+	_fish.startle(_camera.project_position(at, dist))
+
+
 func _toggle_fullscreen() -> void:
 	var window := get_window()
 	if window.mode == Window.MODE_FULLSCREEN:
@@ -204,6 +237,7 @@ func _drop_food() -> void:
 	pellet.bottom_y = Tank.GLASS + Tank.SAND_FRONT
 	pellet.position = Vector3(randf_range(area.position.x, area.end.x), Tank.SURFACE_Y + 0.4,
 			randf_range(area.position.z, area.end.z))
+	pellet.landed.connect(func() -> void: _surface.add_ripple(pellet.position, 0.5))
 	add_child(pellet)
 
 
@@ -292,29 +326,15 @@ func _build_shafts() -> void:
 
 
 func _build_particles() -> void:
-	var gradient := Gradient.new()
-	gradient.offsets = PackedFloat32Array([0.0, 1.0])
-	gradient.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
-	var dot := GradientTexture2D.new()
-	dot.gradient = gradient
-	dot.fill = GradientTexture2D.FILL_RADIAL
-	dot.fill_from = Vector2(0.5, 0.5)
-	dot.fill_to = Vector2(1.0, 0.5)
-	dot.width = 32
-	dot.height = 32
-
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.albedo_color = Color(0.7, 1.0, 0.9, 0.35)
-	mat.albedo_texture = dot
+	var water := Tank.interior()
+	var mat := ShaderMaterial.new()
+	mat.shader = MOTES_SHADER
+	mat.set_shader_parameter("water_min", water.position)
+	mat.set_shader_parameter("water_max", water.end)
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.03, 0.03)
 	quad.material = mat
 
-	var water := Tank.interior()
 	var process := ParticleProcessMaterial.new()
 	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	process.emission_box_extents = water.size * 0.5 - Vector3.ONE * 0.2

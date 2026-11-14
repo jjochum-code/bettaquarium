@@ -6,6 +6,7 @@ extends Node3D
 const WaterSurface := preload("res://water_surface.gd")
 const GLASS_SHADER := preload("res://shaders/glass.gdshader")
 const SAND_SHADER := preload("res://shaders/sand.gdshader")
+const BACKDROP_SHADER := preload("res://shaders/backdrop.gdshader")
 
 ## Outer size; the bottom glass rests on y = 0, centred on x and z.
 const SIZE := Vector3(16.0, 10.0, 10.0)
@@ -58,6 +59,7 @@ static func swim_area(fin_room_top: float, fin_room_bottom: float, fin_room_side
 func _ready() -> void:
 	_add_glass()
 	_add_seams()
+	_add_background()
 	_add_lamp()
 	_add_stand()
 	_add_sand()
@@ -83,6 +85,8 @@ func _add_glass() -> void:
 		mat.shader = GLASS_SHADER
 		mat.set_shader_parameter("thin_axis", (pane[2] as Vector3).abs())
 		mat.set_shader_parameter("inward", pane[2])
+		mat.set_shader_parameter("top_y", (pane[1] as Vector3).y + (pane[0] as Vector3).y * 0.5)
+		mat.set_shader_parameter("thickness", GLASS)
 		_add_box(mesh, mat, pane[1])
 
 
@@ -107,6 +111,25 @@ func _add_seams() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(bead, bead, inner.size.z)
 		_add_box(mesh, mat, Vector3(x, GLASS, 0.0))
+
+
+## Frosted film on the outside of the back pane, lit from behind: the water
+## glows softly instead of ending in black. Below the water line it shows in
+## the mirror images of the surface and the side panes, like everything else
+## in the water; the strip above must not.
+func _add_background() -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = BACKDROP_SHADER
+	mat.set_shader_parameter("floor_y", GLASS)
+	mat.set_shader_parameter("top_y", SIZE.y)
+	var z := -SIZE.z * 0.5 - 0.01
+	var below := BoxMesh.new()
+	below.size = Vector3(SIZE.x, SURFACE_Y, 0.01)
+	var film := _add_box(below, mat, Vector3(0.0, SURFACE_Y * 0.5, z))
+	film.layers = 1
+	var above := BoxMesh.new()
+	above.size = Vector3(SIZE.x, SIZE.y - SURFACE_Y, 0.01)
+	_add_box(above, mat, Vector3(0.0, (SIZE.y + SURFACE_Y) * 0.5, z))
 
 
 ## The lamp hangs above the tank to the upper right, out of view. It shines in

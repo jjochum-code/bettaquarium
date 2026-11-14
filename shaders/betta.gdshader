@@ -6,6 +6,8 @@ render_mode cull_disabled, depth_draw_always;
 
 #include "res://shaders/caustics.gdshaderinc"
 
+global uniform float water_surface_y;
+
 // Vertex colour layout (see betta_mesh.gd):
 //   r = flexibility (0 at fin base / body, 1 at fin tip)
 //   g = part (0 body, 0.35 pectoral, 0.7 ventral, 1 median fins)
@@ -212,6 +214,25 @@ vec3 deform(vec3 rest, float flex, float part, float seed, float t, vec2 face) {
 	return p;
 }
 
+// Out of the water a fin cannot hold itself up. The part that rises above the
+// surface topples to one side and lies flat on the water, just below it, so
+// it never stands up like a shark's fin. The fish is only moved and turned,
+// never scaled, so the transpose undoes the model matrix.
+vec3 settle_above_water(vec3 p, float flex, mat4 model) {
+	vec3 w = (model * vec4(p, 1.0)).xyz;
+	float level = water_surface_y - 0.01;
+	float h = w.y - level;
+	if (flex <= 0.0 || h <= 0.0) {
+		return p;
+	}
+	vec3 side = vec3(model[0].x, 0.0, model[0].z);
+	float len = length(side);
+	side = len > 1e-3 ? side / len : vec3(1.0, 0.0, 0.0);
+	vec3 settled = vec3(w.x, level, w.z) + side * h;
+	w = mix(w, settled, smoothstep(0.0, 0.15, flex));
+	return transpose(mat3(model)) * (w - model[3].xyz);
+}
+
 void vertex() {
 	float flex = COLOR.r;
 	float part = COLOR.g;
@@ -234,6 +255,9 @@ void vertex() {
 	vec3 p0 = deform(VERTEX, flex, part, seed, TIME, face);
 	vec3 pu = deform(VERTEX + tu * eu, flex, part, seed, TIME, face);
 	vec3 pv = deform(VERTEX + tv * ev, flex + CUSTOM1.w * ev, part, seed, TIME, face);
+	p0 = settle_above_water(p0, flex, MODEL_MATRIX);
+	pu = settle_above_water(pu, flex, MODEL_MATRIX);
+	pv = settle_above_water(pv, flex + CUSTOM1.w * ev, MODEL_MATRIX);
 	vec3 n = cross(pu - p0, pv - p0);
 	if (dot(n, n) < 1e-14) {
 		n = NORMAL;
