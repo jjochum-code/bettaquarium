@@ -34,6 +34,8 @@ Or open `project.godot` in the Godot editor and press F5.
 | `C` | Cycle the preset palettes |
 | `2` | Random colour morph and fin type |
 | `Cmd+F` / `F11` | Toggle fullscreen |
+| `P` | Show the frame rate |
+| `H` | Show the keys again (they are shown at start, then fade) |
 | `Esc` | Quit |
 | Click on the fish | Startle it |
 

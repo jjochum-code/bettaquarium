@@ -2,7 +2,7 @@ extends Node3D
 ## Builds the whole scene in code: the tank, environment, lights, light shafts,
 ## drifting particles, the fish and the camera.
 ## Keys: V view, F food, C next palette, 2 random look, Cmd+F / F11 fullscreen, Esc quit.
-## Clicking the fish startles it.
+## Clicking the fish startles it. H shows the keys again, P the frame rate.
 
 const Betta := preload("res://betta.gd")
 const Bubbles := preload("res://bubbles.gd")
@@ -51,6 +51,21 @@ const TANK_FRAME_TOP := Tank.SIZE.y + 0.2
 ## aquarium: the surface shows as a mirror band.
 const TANK_EYE_BELOW_SURFACE := 4.0
 
+## The keys are shown at the start, then fade out.
+const HELP_TIME := 8.0
+const HELP_FADE := 1.5
+const HELP := [
+	["V", "Close-up / whole tank"],
+	["F", "Drop food"],
+	["Click", "Startle the fish"],
+	["C", "Next colour"],
+	["2", "Random look"],
+	["Cmd+F", "Fullscreen"],
+	["P", "Frame rate on / off"],
+	["H", "Show these keys"],
+	["Esc", "Quit"],
+]
+
 var _fish: Betta
 var _surface: WaterSurface
 var _bubbles: Bubbles
@@ -68,6 +83,12 @@ var _close_dist := 4.6
 var _close_half_view := Vector2(3.0, 1.5)
 var _close_center := Vector3.ZERO
 var _tank_dist := 25.0
+
+var _help: PanelContainer
+var _help_time := HELP_TIME
+var _fps: Label
+var _fps_frames := 0
+var _fps_time := 0.0
 
 
 func _ready() -> void:
@@ -99,6 +120,8 @@ func _ready() -> void:
 	_fish.gulped.connect(func(at: Vector3) -> void: _surface.add_ripple(at, 1.0))
 	_fish.exhaled.connect(func(at: Vector3) -> void: _bubbles.release(at, 0.022))
 	_build_camera()
+	_build_help()
+	_build_fps()
 	get_viewport().size_changed.connect(_fit_view)
 	_fit_view()
 	_fish.position = _close_center
@@ -107,6 +130,12 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if _help_time > 0.0:
+		_help_time -= delta
+		_help.modulate.a = clampf(_help_time / HELP_FADE, 0.0, 1.0)
+		_help.visible = _help_time > 0.0
+	if _fps.visible:
+		_count_frame(delta)
 	var target_blend := 1.0 if _view == View.TANK else 0.0
 	_view_blend = move_toward(_view_blend, target_blend, delta / VIEW_TRANSITION_TIME)
 	var w := smoothstep(0.0, 1.0, _view_blend)
@@ -144,6 +173,9 @@ func _fit_view() -> void:
 	_tank_dist = maxf(frame_half.y / tan_half, frame_half.x / (tan_half * aspect))
 
 	_fit_render_scale(size)
+	# Readable at any window size, but never dominating the picture.
+	_help.theme.default_font_size = roundi(clampf(size.y / 55.0, 12.0, 30.0))
+	_fps.add_theme_font_size_override("font_size", _help.theme.default_font_size)
 	_surface.fit(size, _env)
 	_apply_swim_area()
 
@@ -205,6 +237,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_fish.next_palette()
 		KEY_2:
 			_fish.randomize_look()
+		KEY_H:
+			_help_time = HELP_TIME
+		KEY_P:
+			_fps.visible = not _fps.visible
+			_fps_frames = 0
+			_fps_time = 0.0
 		KEY_ESCAPE:
 			get_tree().quit()
 
@@ -365,6 +403,68 @@ func _set_layers(node: Node, layers: int) -> void:
 		(node as VisualInstance3D).layers = layers
 	for child in node.get_children():
 		_set_layers(child, layers)
+
+
+## Key list in the bottom-left corner. It lets clicks through to the fish.
+func _build_help() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.0, 0.02, 0.03, 0.55)
+	style.set_corner_radius_all(8)
+	style.set_content_margin_all(14.0)
+	_help = PanelContainer.new()
+	_help.theme = Theme.new()
+	_help.add_theme_stylebox_override("panel", style)
+	_help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 4)
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for entry: Array in HELP:
+		for i in 2:
+			var label := Label.new()
+			label.text = entry[i]
+			label.modulate = Color(0.55, 0.9, 1.0) if i == 0 else Color(0.85, 0.9, 0.92)
+			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			grid.add_child(label)
+	_help.add_child(grid)
+	layer.add_child(_help)
+	_help.anchor_top = 1.0
+	_help.anchor_bottom = 1.0
+	_help.offset_left = 20.0
+	_help.offset_bottom = -20.0
+	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+## Frames per second and the average frame time, top right. With VSync on it
+## sits at the display's rate; the frame time shows whether there is room.
+func _build_fps() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_fps = Label.new()
+	_fps.visible = false
+	_fps.modulate = Color(0.55, 0.9, 1.0)
+	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_fps)
+	_fps.anchor_left = 1.0
+	_fps.anchor_right = 1.0
+	_fps.offset_right = -20.0
+	_fps.offset_top = 16.0
+	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_fps.text = "…"
+
+
+## Averaged over half a second, so the numbers can be read.
+func _count_frame(delta: float) -> void:
+	_fps_frames += 1
+	_fps_time += delta
+	if _fps_time >= 0.5:
+		_fps.text = "%d fps   %.1f ms" % [roundi(_fps_frames / _fps_time), _fps_time / _fps_frames * 1000.0]
+		_fps_frames = 0
+		_fps_time = 0.0
 
 
 ## No depth of field: at the subtle strength that suits the scene it was

@@ -3,8 +3,11 @@ extends SceneTree
 ## view and of the water surface's mirror view, plus draw calls.
 ## Usage: godot --path . -s tools/benchmark.gd [-- fullscreen] [switches]
 ## Switches turn one part off to see what it costs: nomirror, novolfog,
-## nospotshadow, noshafts, nomsaa, noparticles, noglow.
+## nospotshadow, noshafts, nomsaa, noparticles, noglow, norock, nofish.
 ## Without VSync (a temporary override.cfg) the frame time is the real cost.
+## Where VSync cannot be turned off, run it in movie mode
+## (--write-movie <file>.avi --fixed-fps 60): frames then come as fast as they
+## render, and "wall ms" is the real cost plus a fixed share for encoding.
 
 const WARMUP := 2.0
 const MEASURE := 5.0
@@ -13,6 +16,7 @@ var _main: Node
 var _time := 0.0
 var _phase := 0
 var _samples: Dictionary = {}
+var _last_usec := 0
 
 
 func _init() -> void:
@@ -34,6 +38,9 @@ func _setup() -> void:
 
 func _process(delta: float) -> bool:
 	_time += delta
+	var now := Time.get_ticks_usec()
+	var wall := (now - _last_usec) / 1000.0
+	_last_usec = now
 	var view_name := "close" if _phase == 0 else "tank"
 	if _time > WARMUP:
 		_add(view_name + " main gpu", RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()))
@@ -43,6 +50,7 @@ func _process(delta: float) -> bool:
 		_add(view_name + " mirror cpu", RenderingServer.viewport_get_measured_render_time_cpu(mirror))
 		_add(view_name + " draw calls", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		_add(view_name + " frame ms", delta * 1000.0)
+		_add(view_name + " wall ms", wall)
 	if _time > WARMUP + MEASURE:
 		_time = 0.0
 		_phase += 1
@@ -75,6 +83,12 @@ func _apply_switch(switch: String) -> void:
 				p.visible = false
 		"noglow":
 			_main._env.glow_enabled = false
+		"norock":
+			for mesh in _find(_main, "MeshInstance3D"):
+				if mesh.get_script() == preload("res://rock.gd"):
+					mesh.visible = false
+		"nofish":
+			_main._fish.visible = false
 
 
 func _find(node: Node, type: String) -> Array[Node]:

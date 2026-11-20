@@ -35,8 +35,9 @@ const EYE_RADIUS := 0.028
 ## How far an eye can turn away from its resting direction, in radians.
 const EYE_RANGE := 0.25
 
-## Bettas breathe air with their labyrinth organ as well as with their gills.
-const BREATH_INTERVAL := Vector2(25.0, 55.0)
+## Bettas breathe air with their labyrinth organ as well as with their gills,
+## but a resting fish only comes up every few minutes.
+const BREATH_INTERVAL := Vector2(120.0, 300.0)
 const GULP_TIME := 0.35
 ## The mouth stops this far below the surface: the lips just break it.
 const LIPS_BELOW_SURFACE := 0.02
@@ -147,6 +148,7 @@ func _ready() -> void:
 
 	_pick_target()
 	_state_time = 6.0
+	# The first one comes sooner, so it is not a long wait to see one.
 	_breath_timer = _rng.randf_range(BREATH_INTERVAL.x, BREATH_INTERVAL.y) * 0.5
 
 
