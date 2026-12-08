@@ -27,6 +27,9 @@ const WATER_IOR := 1.333
 ## so they must stay out of it or they would hang frozen in the panes.
 const LAYER_DYNAMIC := 1 << 3
 
+var _backdrop: Array[MeshInstance3D] = []
+var _probe: ReflectionProbe
+
 
 ## The water volume inside the glass.
 static func interior() -> AABB:
@@ -129,7 +132,18 @@ func _add_background() -> void:
 	film.layers = 1
 	var above := BoxMesh.new()
 	above.size = Vector3(SIZE.x, SIZE.y - SURFACE_Y, 0.01)
-	_add_box(above, mat, Vector3(0.0, (SIZE.y + SURFACE_Y) * 0.5, z))
+	_backdrop = [film, _add_box(above, mat, Vector3(0.0, (SIZE.y + SURFACE_Y) * 0.5, z))]
+
+
+## Without the film one looks through the back pane into the room.
+func show_backdrop(shown: bool) -> void:
+	for part in _backdrop:
+		part.visible = shown
+	# The panes mirror the inside as the probe saw it: take it again with a
+	# new probe, which renders once. Switching the old one to update always
+	# needs a smaller reflection atlas than the sharper one in use.
+	_probe.queue_free()
+	_add_reflections()
 
 
 ## The lamp hangs above the tank to the upper right, out of view. It shines in
@@ -222,6 +236,7 @@ func _add_water() -> void:
 func _add_reflections() -> void:
 	var inner := interior()
 	var probe := ReflectionProbe.new()
+	_probe = probe
 	# A little larger than the water, so the panes on its boundary are fully
 	# inside, not in the zone where the probe fades out.
 	probe.size = inner.size + Vector3.ONE * 2.0 * GLASS
@@ -230,6 +245,9 @@ func _add_reflections() -> void:
 	probe.box_projection = true
 	probe.interior = true
 	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	# By default it only renders what lies within its own size; the room seen
+	# through the back pane is further away.
+	probe.max_distance = 100.0
 	probe.cull_mask &= ~(LAYER_DYNAMIC | WaterSurface.LAYER_SURFACE | WaterSurface.LAYER_NOT_REFLECTED)
 	add_child(probe)
 

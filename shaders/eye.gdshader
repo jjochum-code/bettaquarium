@@ -69,7 +69,7 @@ void fragment() {
 	float f2 = facing * facing;
 	float f4 = f2 * f2;
 	float glint = f4 * f4 * f4;
-	EMISSION = vec3(0.6, 0.7, 0.75) * glint * 0.15;
+	EMISSION = vec3(0.6, 0.7, 0.75) * glint * 0.3;
 }
 
 // Plain diffuse plus a broad, faint highlight, both capped: on a sphere this

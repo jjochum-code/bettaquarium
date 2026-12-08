@@ -1,6 +1,7 @@
 shader_type spatial;
 // Fine aquarium sand. Grains are mapped along the axis the surface faces, so
-// the top and the cross-section behind the front pane both look right. The
+// the top and the cross-section behind the front pane both look right. Dark
+// mulm settles in the hollows; the pebbles are real stones (pebbles.gd). The
 // top catches the caustics of the rippling surface.
 
 #include "res://shaders/caustics.gdshaderinc"
@@ -46,6 +47,16 @@ void fragment() {
 	vec2 p = is_top ? v_world.xz : (an.z > an.x ? v_world.xy : v_world.zy);
 	float grain = octave(p, 1.3) * 0.45 + octave(p, 9.0) * 0.3 + octave(p, 60.0) * 0.25;
 	vec3 col = mix(dark, light, grain);
+
+	// Mulm (fine debris) in the hollows of the sand. The bumps are those of
+	// Tank.sand_height().
+	if (is_top) {
+		float bumps = sin(v_world.x * 0.9 + v_world.z * 0.4) * 0.6 + sin(v_world.x * 2.3 - v_world.z * 1.7) * 0.4;
+		float hollow = smoothstep(-0.25, -0.75, bumps);
+		float flakes = octave(p, 5.0);
+		col = mix(col, vec3(0.11, 0.08, 0.05) * (0.7 + 0.6 * octave(p, 25.0)), hollow * flakes * 0.7);
+	}
+
 	if (!is_top) {
 		// The cross-section is packed tighter and lies in the shade.
 		col *= 0.6;

@@ -49,6 +49,22 @@ func _ready() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = SHADER
 	material_override = mat
+	# Kept out of the reflection probe: it stands close to the left pane, and
+	# the probe's box projection, which assumes everything lies on the box's
+	# walls, smeared its mirror image into a blue streak.
+	layers = Tank.LAYER_DYNAMIC
+
+
+## The highest point of the stone's surface within a radius of a spot,
+## for something to sit on it. Its height is -INF if the stone is not there.
+func highest_point_near(x: float, z: float, radius: float) -> Vector3:
+	var best := Vector3(0.0, -INF, 0.0)
+	var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for v in vertices:
+		var w := transform * v
+		if Vector2(w.x - x, w.z - z).length() < radius and w.y > best.y:
+			best = w
+	return best
 
 
 func _build() -> ArrayMesh:
@@ -85,7 +101,7 @@ func _build() -> ArrayMesh:
 	runnels.frequency = 0.9
 	var bedding := Vector3(0.25, 1.0, 0.1).normalized()
 
-	var sphere := _icosphere(SUBDIVISIONS)
+	var sphere := icosphere(SUBDIVISIONS)
 	var dirs: PackedVector3Array = sphere[0]
 	var tris: PackedInt32Array = sphere[1]
 	var points := PackedVector3Array()
@@ -164,7 +180,7 @@ static func _soft_min(a: float, b: float, k: float) -> float:
 
 
 ## Unit directions of a subdivided icosahedron, and its triangles.
-static func _icosphere(levels: int) -> Array:
+static func icosphere(levels: int) -> Array:
 	var t := (1.0 + sqrt(5.0)) * 0.5
 	var verts := PackedVector3Array([
 		Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0),

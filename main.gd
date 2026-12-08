@@ -2,16 +2,21 @@ extends Node3D
 ## Builds the whole scene in code: the tank, environment, lights, light shafts,
 ## drifting particles, the fish and the camera.
 ## Keys: V view, F food, C next palette, 2 random look, Cmd+F / F11 fullscreen, Esc quit.
-## Clicking the fish startles it. H shows the keys again, P the frame rate.
+## Clicking the fish startles it; holding the button down in front of it is a
+## finger on the glass, which it flares at. H shows the keys again, P the
+## plants, I the frame rate.
 
 const Betta := preload("res://betta.gd")
+const Decor := preload("res://decor.gd")
 const Bubbles := preload("res://bubbles.gd")
 const Food := preload("res://food.gd")
 const Rock := preload("res://rock.gd")
+const Pebbles := preload("res://pebbles.gd")
 const Room := preload("res://room.gd")
 const Tank := preload("res://tank.gd")
 const WaterSurface := preload("res://water_surface.gd")
 const MOTES_SHADER := preload("res://shaders/motes.gdshader")
+const LENS_SHADER := preload("res://shaders/lens.gdshader")
 
 ## CLOSE: the fish life-size, seen through the front pane just below the
 ## surface. TANK: the whole aquarium in the dark room.
@@ -53,15 +58,25 @@ const TANK_EYE_BELOW_SURFACE := 4.0
 
 ## The keys are shown at the start, then fade out.
 const HELP_TIME := 8.0
+const RIM_COLOR := Color(0.5, 0.8, 1.0)
+const AMBIENT := Color(0.05, 0.25, 0.35)
+const APARTMENT_RIM_COLOR := Color(0.7, 0.5, 1.0)
+const APARTMENT_AMBIENT := Color(0.05, 0.12, 0.26)
+
+## A press held this long is a finger on the glass, not a tap.
+const HOLD_TIME := 0.35
 const HELP_FADE := 1.5
 const HELP := [
 	["V", "Close-up / whole tank"],
 	["F", "Drop food"],
 	["Click", "Startle the fish"],
+	["Hold click", "Finger on the glass"],
 	["C", "Next colour"],
 	["2", "Random look"],
 	["Cmd+F", "Fullscreen"],
-	["P", "Frame rate on / off"],
+	["B", "Plain room / neon apartment"],
+	["P", "Plants on / off"],
+	["I", "Frame rate on / off"],
 	["H", "Show these keys"],
 	["Esc", "Quit"],
 ]
@@ -69,6 +84,11 @@ const HELP := [
 var _fish: Betta
 var _surface: WaterSurface
 var _bubbles: Bubbles
+var _room := Room.new()
+var _tank := Tank.new()
+var _apartment := false
+var _decor := Decor.new()
+var _rim: DirectionalLight3D
 var _camera: Camera3D
 var _env: Environment
 var _time := 0.0
@@ -89,12 +109,19 @@ var _help_time := HELP_TIME
 var _fps: Label
 var _fps_frames := 0
 var _fps_time := 0.0
+## How long the mouse button has been held, or below zero when it is up.
+var _press_time := -1.0
+var _press_at := Vector2.ZERO
 
 
 func _ready() -> void:
-	add_child(Room.new())
-	add_child(Tank.new())
-	add_child(Rock.new())
+	add_child(_room)
+	add_child(_tank)
+	var rock := Rock.new()
+	add_child(rock)
+	_decor.rock = rock
+	add_child(_decor)
+	add_child(Pebbles.new())
 	_build_environment()
 	_build_lights()
 	_build_shafts()
@@ -115,11 +142,20 @@ func _ready() -> void:
 	_set_layers(_fish, Tank.LAYER_DYNAMIC)
 	_fish.surface_y = Tank.SURFACE_Y
 	# Going up for air takes the fish closer to the surface than it swims.
-	_fish.set_bounds(Tank.swim_area(0.15, FIN_ROOM_BOTTOM, FIN_ROOM_SIDE))
-	_fish.set_obstacle(Rock.center(), Rock.extents() + Vector3.ONE * FIN_ROOM_SIDE * 0.6)
+	# Down to the sand too, which the fish keeps above itself (floor_height).
+	var bounds := Tank.swim_area(0.15, FIN_ROOM_BOTTOM, FIN_ROOM_SIDE)
+	var bottom := Tank.GLASS + Tank.SAND_FRONT
+	bounds = AABB(Vector3(bounds.position.x, bottom, bounds.position.z),
+			Vector3(bounds.size.x, bounds.end.y - bottom, bounds.size.z))
+	_fish.set_bounds(bounds)
+	_fish.glass_z = Tank.interior().end.z
+	_fish.floor_height = Callable(Tank, "sand_height")
+	_fish.pecked.connect(_sand_puff)
+	_update_obstacles()
 	_fish.gulped.connect(func(at: Vector3) -> void: _surface.add_ripple(at, 1.0))
 	_fish.exhaled.connect(func(at: Vector3) -> void: _bubbles.release(at, 0.022))
 	_build_camera()
+	_build_lens()
 	_build_help()
 	_build_fps()
 	get_viewport().size_changed.connect(_fit_view)
@@ -130,19 +166,27 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	# Plants give way to the fish (shaders/plant_motion.gdshaderinc).
+	RenderingServer.global_shader_parameter_set("fish_position", _fish.position)
 	if _help_time > 0.0:
 		_help_time -= delta
 		_help.modulate.a = clampf(_help_time / HELP_FADE, 0.0, 1.0)
 		_help.visible = _help_time > 0.0
 	if _fps.visible:
 		_count_frame(delta)
+	if _press_time >= 0.0:
+		_press_time += delta
+		if _press_time >= HOLD_TIME:
+			_hold_finger(_press_at)
 	var target_blend := 1.0 if _view == View.TANK else 0.0
 	_view_blend = move_toward(_view_blend, target_blend, delta / VIEW_TRANSITION_TIME)
 	var w := smoothstep(0.0, 1.0, _view_blend)
 
 	# The close view follows the fish only loosely, so it swims through the frame.
 	var close_focus := _close_center + (_fish.position - _close_center) * Vector3(0.4, 0.4, 0.3)
-	var close_eye := _close_center + Vector3(sin(_time * 0.07) * 0.8,
+	# Only a slight sway: turned further, the water line on the front pane
+	# visibly tilts.
+	var close_eye := _close_center + Vector3(sin(_time * 0.07) * 0.3,
 			0.3 + sin(_time * 0.05) * 0.2, _close_dist)
 	var front := Tank.SIZE.z * 0.5
 	var tank_focus := Vector3(0.0, (TANK_FRAME_BOTTOM + TANK_FRAME_TOP) * 0.5, front)
@@ -215,8 +259,18 @@ func _apply_swim_area() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
-	if click != null and click.pressed and click.button_index == MOUSE_BUTTON_LEFT:
-		_poke(click.position)
+	if click != null and click.button_index == MOUSE_BUTTON_LEFT:
+		if click.pressed:
+			_press_time = 0.0
+			_press_at = click.position
+		else:
+			if _press_time >= 0.0 and _press_time < HOLD_TIME:
+				_poke(click.position)
+			_press_time = -1.0
+		return
+	var motion := event as InputEventMouseMotion
+	if motion != null:
+		_press_at = motion.position
 		return
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
@@ -239,7 +293,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_fish.randomize_look()
 		KEY_H:
 			_help_time = HELP_TIME
+		KEY_B:
+			_set_apartment(not _apartment)
 		KEY_P:
+			_decor.visible = not _decor.visible
+			_update_obstacles()
+		KEY_I:
 			_fps.visible = not _fps.visible
 			_fps_frames = 0
 			_fps_time = 0.0
@@ -257,6 +316,71 @@ func _poke(at: Vector2) -> void:
 	if at.distance_to(_camera.unproject_position(_fish.position)) > 0.9 * px_per_unit:
 		return
 	_fish.startle(_camera.project_position(at, dist))
+
+
+## The stone, and with the plants shown the driftwood and the denser plants,
+## each widened by the room the fins need.
+func _update_obstacles() -> void:
+	var centers := PackedVector3Array([Rock.center()])
+	var radii := PackedVector3Array([Rock.extents()])
+	if _decor.visible:
+		centers.append_array(_decor.obstacle_centers)
+		radii.append_array(_decor.obstacle_radii)
+	for i in radii.size():
+		radii[i] += Vector3.ONE * FIN_ROOM_SIDE * 0.6
+	_fish.set_obstacles(centers, radii)
+
+
+## In the apartment the back light is the window's: city neon, violet and
+## pink, and the room around is lit the same way.
+func _set_apartment(on: bool) -> void:
+	_apartment = on
+	_room.set_apartment(on)
+	_tank.show_backdrop(not on)
+	_rim.light_color = APARTMENT_RIM_COLOR if on else RIM_COLOR
+	_env.ambient_light_color = APARTMENT_AMBIENT if on else AMBIENT
+	# The mirror image renders with its own copy of the environment.
+	_surface.fit(get_viewport().get_visible_rect().size, _env)
+
+
+## A finger held against the front pane: the fish comes over and flares at it,
+## if it is not too far away.
+func _hold_finger(at: Vector2) -> void:
+	var glass := Plane(Vector3.BACK, Tank.interior().end.z)
+	var hit: Variant = glass.intersects_ray(_camera.project_ray_origin(at), _camera.project_ray_normal(at))
+	if hit != null and (hit as Vector3).distance_to(_fish.position) < 5.0:
+		_fish.flare_at(hit)
+
+
+## A little cloud of sand where the fish struck it.
+func _sand_puff(at: Vector3) -> void:
+	var grain := SphereMesh.new()
+	grain.radius = 0.006
+	grain.height = 0.012
+	grain.radial_segments = 4
+	grain.rings = 2
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 0.5, 0.4)
+	mat.roughness = 0.9
+	grain.material = mat
+	var puff := CPUParticles3D.new()
+	puff.mesh = grain
+	puff.one_shot = true
+	puff.amount = 14
+	puff.lifetime = 1.6
+	puff.explosiveness = 0.9
+	puff.direction = Vector3.UP
+	puff.spread = 70.0
+	puff.initial_velocity_min = 0.05
+	puff.initial_velocity_max = 0.25
+	puff.gravity = Vector3(0.0, -0.12, 0.0)
+	puff.damping_min = 0.3
+	puff.damping_max = 0.6
+	puff.position = at
+	puff.layers = Tank.LAYER_DYNAMIC
+	add_child(puff)
+	puff.emitting = true
+	get_tree().create_timer(puff.lifetime + 0.2).timeout.connect(puff.queue_free)
 
 
 func _toggle_fullscreen() -> void:
@@ -285,7 +409,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color.BLACK
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.05, 0.25, 0.35)
+	env.ambient_light_color = AMBIENT
 	env.ambient_light_energy = 0.35
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 6.0
@@ -328,13 +452,13 @@ func _build_lights() -> void:
 	add_child(sun)
 
 	# Back light towards the camera, so the fins glow through.
-	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-20.0, 180.0, 0.0)
-	rim.light_color = Color(0.5, 0.8, 1.0)
-	rim.light_energy = 1.2
-	rim.light_volumetric_fog_energy = 0.0
-	rim.light_specular = 0.3
-	add_child(rim)
+	_rim = DirectionalLight3D.new()
+	_rim.rotation_degrees = Vector3(-20.0, 180.0, 0.0)
+	_rim.light_color = RIM_COLOR
+	_rim.light_energy = 1.2
+	_rim.light_volumetric_fog_energy = 0.0
+	_rim.light_specular = 0.3
+	add_child(_rim)
 
 
 ## Light beams: additive sheets hanging from the surface, leaning with the
@@ -403,6 +527,21 @@ func _set_layers(node: Node, layers: int) -> void:
 		(node as VisualInstance3D).layers = layers
 	for child in node.get_children():
 		_set_layers(child, layers)
+
+
+## Vignette, colour fringes and grain over the finished picture, below the
+## key list and the frame rate.
+func _build_lens() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	add_child(layer)
+	var mat := ShaderMaterial.new()
+	mat.shader = LENS_SHADER
+	var rect := ColorRect.new()
+	rect.material = mat
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(rect)
 
 
 ## Key list in the bottom-left corner. It lets clicks through to the fish.

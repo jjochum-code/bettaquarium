@@ -16,6 +16,7 @@ window/size/viewport_height=900
 [rendering]
 
 anti_aliasing/quality/msaa_3d=2
+reflections/reflection_atlas/reflection_size=512
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 
 [shader_globals]
@@ -31,4 +32,8 @@ rock_center={
 rock_extents={
 "type": "vec3",
 "value": Vector3(1, 1, 1)
+}
+fish_position={
+"type": "vec3",
+"value": Vector3(0, -100, 0)
 }

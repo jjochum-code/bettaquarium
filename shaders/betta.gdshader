@@ -28,6 +28,13 @@ uniform float fin_spread = 1.0;
 // 0..1: lower jaw dropped open / gill covers lifted (breathing, biting, chewing).
 uniform float mouth_open = 0.0;
 uniform float gill_open = 0.0;
+// 0..1: threat display. The gill covers stand far out and show the dark red
+// membrane under them (the "beard").
+uniform float flare = 0.0;
+// -1..1: colours fade when the fish rests and deepen when it displays.
+uniform float vividness = 0.0;
+// Height of the sand under the fish, which its fins give way to.
+uniform float floor_y = -100.0;
 uniform float pect_phase = 0.0;
 uniform float pect_amp = 1.0;
 uniform float fin_wave = 0.08;
@@ -142,6 +149,9 @@ vec3 deform(vec3 rest, float flex, float part, float seed, float t, vec2 face) {
 	p.y -= mouth_open * face.x * 0.03;
 	p.z += mouth_open * face.x * 0.006;
 	p.x += sign(rest.x) * gill_open * face.y * 0.018;
+	// Flaring, the covers swing right out and a little down.
+	p.x += sign(rest.x) * flare * face.y * 0.07;
+	p.y -= flare * face.y * 0.02;
 
 	// r: distance of a fin point from the body.
 	vec2 q = vec2(rest.y, rest.z - clamp(rest.z, -0.1, 0.47));
@@ -214,23 +224,37 @@ vec3 deform(vec3 rest, float flex, float part, float seed, float t, vec2 face) {
 	return p;
 }
 
-// Out of the water a fin cannot hold itself up. The part that rises above the
-// surface topples to one side and lies flat on the water, just below it, so
-// it never stands up like a shark's fin. The fish is only moved and turned,
-// never scaled, so the transpose undoes the model matrix.
-vec3 settle_above_water(vec3 p, float flex, mat4 model) {
+// A fin meeting the sand or the water surface gives way softly: within a
+// thin zone before the boundary it is squeezed back from it, more the further
+// it would reach, and swept back along the body as if pushed by the contact.
+// It never passes the boundary. Clamped flat onto it, fins looked like stiff
+// plates stuck in the sand or, at the surface, like a shark's fin; folded out
+// sideways, like wings. dir is +1 to stay above the level, -1 to stay below.
+// The fish is only moved and turned, never scaled, so the transpose undoes the
+// model matrix.
+const float GIVE_ZONE = 0.12;
+
+vec3 give_way(vec3 p, float flex, mat4 model, float level, float dir) {
 	vec3 w = (model * vec4(p, 1.0)).xyz;
-	float level = water_surface_y - 0.01;
-	float h = w.y - level;
-	if (flex <= 0.0 || h <= 0.0) {
+	float d = (w.y - level) * dir;
+	if (flex <= 0.0 || d >= GIVE_ZONE) {
 		return p;
 	}
-	vec3 side = vec3(model[0].x, 0.0, model[0].z);
-	float len = length(side);
-	side = len > 1e-3 ? side / len : vec3(1.0, 0.0, 0.0);
-	vec3 settled = vec3(w.x, level, w.z) + side * h;
-	w = mix(w, settled, smoothstep(0.0, 0.15, flex));
+	// d from -inf up to the zone's edge maps smoothly onto (0.01, zone]: equal
+	// at the edge, with the same slope, so the fin bends rather than kinks.
+	float reach = GIVE_ZONE - 0.01;
+	float into = GIVE_ZONE - d;
+	float pushed = (GIVE_ZONE - reach * (1.0 - exp(-into / reach))) - d;
+	float weight = smoothstep(0.0, 0.15, flex);
+	vec3 back = normalize(model[2].xyz);
+	w.y += dir * pushed * weight;
+	w += back * pushed * 0.8 * weight;
 	return transpose(mat3(model)) * (w - model[3].xyz);
+}
+
+vec3 give_way_all(vec3 p, float flex, mat4 model) {
+	p = give_way(p, flex, model, water_surface_y - 0.01, -1.0);
+	return give_way(p, flex, model, floor_y, 1.0);
 }
 
 void vertex() {
@@ -255,9 +279,9 @@ void vertex() {
 	vec3 p0 = deform(VERTEX, flex, part, seed, TIME, face);
 	vec3 pu = deform(VERTEX + tu * eu, flex, part, seed, TIME, face);
 	vec3 pv = deform(VERTEX + tv * ev, flex + CUSTOM1.w * ev, part, seed, TIME, face);
-	p0 = settle_above_water(p0, flex, MODEL_MATRIX);
-	pu = settle_above_water(pu, flex, MODEL_MATRIX);
-	pv = settle_above_water(pv, flex + CUSTOM1.w * ev, MODEL_MATRIX);
+	p0 = give_way_all(p0, flex, MODEL_MATRIX);
+	pu = give_way_all(pu, flex, MODEL_MATRIX);
+	pv = give_way_all(pv, flex + CUSTOM1.w * ev, MODEL_MATRIX);
 	vec3 n = cross(pu - p0, pv - p0);
 	if (dot(n, n) < 1e-14) {
 		n = NORMAL;
@@ -362,7 +386,9 @@ void fragment() {
 		opacity *= fin_opacity * mix(1.0, band_opacity, band);
 		alpha = opacity * cover;
 
-		back = col * mix(1.0, 0.4, ray) * (0.7 + 0.5 * thin);
+		// Light from behind shines through the thin membrane, less through
+		// the rays.
+		back = col * mix(1.35, 0.5, ray) * (0.75 + 0.6 * thin);
 		glow = col * 0.03;
 		rough = 0.5;
 		metal = 0.0;
@@ -415,7 +441,18 @@ void fragment() {
 		// Lifted gill covers reveal a glimpse of red gills.
 		float slit = (1.0 - smoothstep(0.0, 0.008 + 0.008 * gill_open, abs(gd - 0.004))) * smoothstep(0.95, 0.6, abs(sa));
 		col = mix(col, vec3(0.25, 0.02, 0.03), slit * smoothstep(0.2, 0.8, gill_open) * 0.7);
+		// Flaring, the membrane fans out below and behind the gill covers: red
+		// at its edge, nearly black deeper in. On a dark head it would vanish if
+		// it were all dark.
+		float beard = smoothstep(-0.03, 0.0, gd) * (1.0 - smoothstep(0.05, 0.08, gd)) * smoothstep(0.4, -0.3, sa);
+		vec3 membrane = mix(vec3(0.5, 0.03, 0.05), vec3(0.08, 0.0, 0.01), smoothstep(0.0, 0.06, gd));
+		col = mix(col, membrane, beard * flare * 0.9);
 		col *= 1.0 - 0.75 * max(gill_line, mouth) - 0.1 * mouth * mouth_open;
+		// Thin-film iridescence: guanine plates in the scales reflect
+		// different colours as the angle changes, the sheen of a real betta.
+		float facing_v = clamp(dot(n, VIEW), 0.0, 1.0);
+		vec3 film = 0.5 + 0.5 * cos(TAU * (facing_v * 1.3 + srnd * 0.15 + vec3(0.0, 0.33, 0.67)));
+		col = mix(col, col * film * 1.7, 0.3 * sheen * iri_strength * scale_detail);
 		glow = iri * sheen * fres * 0.3 * iri_strength;
 		// Not too glossy: sharp highlights on the scales glitter along the back.
 		rough = mix(0.55, 0.38, sheen);
@@ -432,6 +469,9 @@ void fragment() {
 
 	vec3 wn = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
 	float c = caustics(v_world.xz * 0.35 + v_world.y * 0.1, TIME * 0.8);
+
+	float luma = dot(col, vec3(0.3, 0.59, 0.11));
+	col = max(mix(vec3(luma), col, 1.0 + 0.35 * vividness) * (1.0 + 0.12 * vividness), vec3(0.0));
 
 	NORMAL = n;
 	ALBEDO = col;
