@@ -1,9 +1,11 @@
 # Bettaquarium
 
-A Siamese fighting fish (*Betta splendens*) in a small aquarium in a dark room, built in Godot 4.
-Everything — the fish, its fins, its colours and the way it moves — is generated in code. There are no models or textures.
+A Siamese fighting fish (*Betta splendens*) in a small planted aquarium, built in Godot 4.
+Everything is generated in code: the fish, its fins, colours and behaviour, the plants, the stone, the sand and the room around the tank. There are no models or textures.
 
-![A royal blue and crimson halfmoon betta](docs/hero.png)
+![A royal blue and crimson halfmoon betta among Vallisneria and floating plant roots](docs/hero.jpg)
+
+![The whole tank: sand with pebbles, a stone with Anubias, Cryptocoryne, Vallisneria, frogbit and driftwood](docs/tank.jpg)
 
 ## Features
 
@@ -13,9 +15,14 @@ Everything — the fish, its fins, its colours and the way it moves — is gener
 - **Shader-driven swimming.** A travelling body wave runs from behind the eyes out to the fin tips. The fins ripple, billow and trail behind the body on springs, so they overshoot and swing when the fish turns or stops.
 - **Behaviour.** The fish cruises, hovers and darts. Its eyes move independently and glance around. It breathes with its gill covers, and every so often it rises to gulp air at the surface, sending out a ring of ripples. Click the fish and it bolts. It swims around the stone on the sand. Now and then it flares at its own reflection in the front pane, rests on the sand or in open water (more often in the evening), yawns, and picks at the sand for crumbs.
 - **Feeding.** Drop a pellet and the fish notices it, approaches, pauses to aim, then strikes with its mouth opening and chews.
+- **Plants and hardscape.** Vallisneria at the back, Cryptocoryne rosettes in front, Anubias tied onto the stone, frogbit floating at the surface with long hanging roots, and a piece of driftwood. The leaves have midribs and veins and let light through; everything sways in a slight current and gives way when the fish swims through. Press `P` to see the bare tank.
+- **Stone, sand and glass.** A procedural stone with fracture faces, erosion runnels and quartz veins, real pebbles half sunk in the sand, mulm in the hollows, a meniscus and a limescale line at the waterline, condensation above it. From inside, the side panes mirror the tank the way real glass does at a flat angle.
+- **The room.** By default the tank stands in a dark room in front of a wall. Press `B` and it stands in a neon-lit city apartment instead, out of focus behind it and visible through the side panes.
 - **Real colour morphs and fin types.** Halfmoon, rosetail, delta, veiltail, crowntail, double tail, plakat and others, in colours such as royal blue, red dragon, mustard gas, koi, butterfly and cellophane. They are combined the way they occur in the hobby.
 
-![Six colour and fin variants](docs/looks.png)
+![Six colour and fin variants](docs/looks.jpg)
+
+![The tank in the neon apartment, a night skyline glowing through the window behind it](docs/apartment.jpg)
 
 ## Running it
 
