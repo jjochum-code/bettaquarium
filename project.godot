@@ -21,6 +21,26 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 
 [shader_globals]
 
+water_box_min={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+water_box_max={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+refraction_eye={
+"type": "vec3",
+"value": Vector3(0, 0, 1000)
+}
+refraction_mirror_eye={
+"type": "vec3",
+"value": Vector3(0, 0, 1000)
+}
+refraction={
+"type": "float",
+"value": 1.0
+}
 water_surface_y={
 "type": "float",
 "value": 1.0

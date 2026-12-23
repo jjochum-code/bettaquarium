@@ -4,6 +4,8 @@ shader_type spatial;
 // treats them as part of the fish.
 render_mode cull_disabled, depth_draw_always;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 #include "res://shaders/caustics.gdshaderinc"
 
 global uniform float water_surface_y;
@@ -19,10 +21,16 @@ global uniform float water_surface_y;
 uniform float swim_phase = 0.0;
 uniform float swim_amp = 0.04;
 uniform float bend = 0.0;
+// From behind the eyes (s = 0) to the tail root.
+const float BEND_ARC = 0.8;
 uniform float bend_v = 0.0;
 uniform vec3 drag = vec3(0.0);
 // A slower, softer follower of the same motion: long fins swing out on it.
 uniform vec3 drag_slow = vec3(0.0);
+uniform vec3 drag_mid = vec3(0.0);
+uniform vec3 drag_tip = vec3(0.0);
+// bend and bend_v as the long fins feel them, on a slow spring.
+uniform vec2 bend_trail = vec2(0.0);
 // 1 = tail fully spread; below 1 the rays fold together (fast swimming).
 uniform float fin_spread = 1.0;
 // 0..1: lower jaw dropped open / gill covers lifted (breathing, biting, chewing).
@@ -37,6 +45,9 @@ uniform float vividness = 0.0;
 uniform float floor_y = -100.0;
 uniform float pect_phase = 0.0;
 uniform float pect_amp = 1.0;
+// Turning: positive works the right pectoral (outside of a left turn) harder
+// and lays the left one against the body; negative the other way round.
+uniform float pect_turn = 0.0;
 uniform float fin_wave = 0.08;
 
 uniform vec3 body_dark : source_color = vec3(0.01, 0.02, 0.10);
@@ -81,17 +92,27 @@ float hash(vec3 p) {
 // clear: 0 at the rim of the overlapping scale (in its shadow), 1 away from it.
 const float SCALE_R = 0.75;
 
+// Real scales are not on a perfect grid: each sits a little off and is a
+// little larger or smaller. xy: centre, z: radius.
+vec3 scale_cell(vec2 c) {
+	float h1 = fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453);
+	float h2 = fract(sin(dot(c, vec2(39.3468, 11.135))) * 24634.6345);
+	return vec3(c + (vec2(h1, h2) - 0.5) * 0.16, SCALE_R * (0.92 + 0.16 * fract(h1 * 9.7)));
+}
+
 void scale_at(vec2 g, out vec2 offset, out float rnd, out float clear) {
 	float best_i = 1e9;
 	vec2 best_c = g;
+	float best_r = SCALE_R;
 	for (int di = -1; di <= 1; di++) {
 		float i = floor(g.x) + float(di);
 		float shift = mod(i, 2.0) * 0.5;
 		for (int dj = -1; dj <= 1; dj++) {
-			vec2 c = vec2(i + 0.5, floor(g.y - shift) + float(dj) + shift + 0.5);
-			if (length(g - c) < SCALE_R && i < best_i) {
+			vec3 cell = scale_cell(vec2(i + 0.5, floor(g.y - shift) + float(dj) + shift + 0.5));
+			if (length(g - cell.xy) < cell.z && i < best_i) {
 				best_i = i;
-				best_c = c;
+				best_c = cell.xy;
+				best_r = cell.z;
 			}
 		}
 	}
@@ -101,11 +122,11 @@ void scale_at(vec2 g, out vec2 offset, out float rnd, out float clear) {
 		float i = best_i + float(di) - 1.0;
 		float shift = mod(i, 2.0) * 0.5;
 		for (int dj = -1; dj <= 1; dj++) {
-			vec2 c = vec2(i + 0.5, floor(g.y - shift) + float(dj) + shift + 0.5);
-			edge = min(edge, length(g - c) - SCALE_R);
+			vec3 cell = scale_cell(vec2(i + 0.5, floor(g.y - shift) + float(dj) + shift + 0.5));
+			edge = min(edge, length(g - cell.xy) - cell.z);
 		}
 	}
-	offset = (g - best_c) / SCALE_R;
+	offset = (g - best_c) / best_r;
 	rnd = fract(sin(dot(best_c, vec2(12.9898, 78.233))) * 43758.5453);
 	clear = smoothstep(0.0, 0.18, edge);
 }
@@ -190,10 +211,22 @@ vec3 deform(vec3 rest, float flex, float part, float seed, float t, vec2 face) {
 	// Out on long fins the wave slows down and lags further behind.
 	float lag = max(path - 0.5, 0.0);
 	p.x += sin(swim_phase - path * 5.0 - lag * lag * 2.0) * swim_amp * env;
-	// C-shaped bend while turning.
-	p.x += bend * s * s * 0.6;
-	// Same in the vertical when pitching up or down.
-	p.y += bend_v * s * s * 0.6;
+	// C-shaped bend while turning, the vertical one when pitching: an arc
+	// along the body to the tail root, beyond it straight on along the
+	// tangent, or long fins would swing out far too wide.
+	// Measured along the body's axis, not along the fin rays: the top and
+	// bottom of the tail fan swing with the fan, they do not curl round it.
+	float axial = max(p.z + 0.3, 0.0);
+	float sb = min(axial, BEND_ARC);
+	float beyond = max(axial - BEND_ARC, 0.0);
+	// Past the tail root the fins follow the curve late: the further out,
+	// the more they go by the trailing spring.
+	vec2 beyond_bend = mix(vec2(bend, bend_v), bend_trail, smoothstep(0.0, 0.8, beyond));
+	p.x += (bend * sb * sb + beyond_bend.x * 2.0 * BEND_ARC * beyond) * 0.6;
+	p.y += (bend_v * sb * sb + beyond_bend.y * 2.0 * BEND_ARC * beyond) * 0.6;
+	// Curved, the body must not grow longer: pull it in along its length.
+	float a = 0.6 * length(vec2(bend, bend_v));
+	p.z -= 2.0 * a * a * (sb * sb * sb / 3.0 + BEND_ARC * BEND_ARC * beyond);
 
 	// Fin ripples: a slow swell rolling out from the body, a sweep along the fin,
 	// and a fine flutter at the margin.
@@ -210,16 +243,23 @@ vec3 deform(vec3 rest, float flex, float part, float seed, float t, vec2 face) {
 	p.x += ruffle * step(0.9, part) * pow(flex, 3.0) * sin(around) * 0.05;
 	// The membrane also breathes slightly within its own plane.
 	p.y += f2 * sin(t * 1.1 - r * 4.0 + rest.z * 2.0) * 0.015;
-	// Outer parts of long fins hang on the slow spring: they swing out further
-	// and settle later than the roots.
-	p += f2 * mix(drag, drag_slow, clamp(flex - 0.4, 0.0, 1.0));
+	// Fins hang on a chain of springs, each slower than the last towards the
+	// tips: they swing out further and settle later than the roots.
+	vec3 lagged = mix(drag, drag_mid, smoothstep(0.3, 0.8, flex));
+	lagged = mix(lagged, drag_slow, smoothstep(0.8, 1.2, flex));
+	lagged = mix(lagged, drag_tip, smoothstep(1.2, 1.7, flex));
+	p += f2 * lagged;
 
 	if (part > 0.2 && part < 0.5) {
 		// Pectoral fins paddle.
 		float side = sign(rest.x);
+		float outer = max(pect_turn * side, 0.0);
+		float inner = max(-pect_turn * side, 0.0);
+		float amp = pect_amp * (1.0 + 0.8 * outer) * (1.0 - 0.6 * inner);
 		float flap = sin(pect_phase + side * 0.6 - flex * 1.5);
-		p.z += flex * flap * 0.08 * pect_amp;
-		p.x -= side * flex * (flap * 0.5 + 0.5) * 0.05 * pect_amp;
+		p.z += flex * flap * 0.08 * amp;
+		p.x -= side * flex * (flap * 0.5 + 0.5) * 0.05 * amp;
+		p.x -= side * flex * 0.04 * inner;
 	}
 	return p;
 }
@@ -298,6 +338,7 @@ void vertex() {
 	v_world = (MODEL_MATRIX * vec4(p0, 1.0)).xyz;
 	v_normal = (MODELVIEW_MATRIX * vec4(n, 0.0)).xyz;
 	v_tangent = (MODELVIEW_MATRIX * vec4(pu - p0, 0.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 void fragment() {
@@ -397,14 +438,17 @@ void fragment() {
 		float gd = gill_distance(UV, sa);
 		// 0 on the smooth head in front of the gill cover, 1 on the scaled body.
 		float head = smoothstep(-0.01, 0.03, gd);
-		float gill_line = (1.0 - smoothstep(0.0, 0.012, abs(gd))) * smoothstep(0.95, 0.6, abs(sa));
+		// A fine crease, not a broad dark band: width follows the pixel size.
+		float gill_w = max(0.004, fwidth(gd) * 1.2);
+		float gill_line = (1.0 - smoothstep(0.0, gill_w, abs(gd))) * smoothstep(0.95, 0.6, abs(sa)) * 0.7;
 		float gape = mouth_gape(UV, sa);
 		float snout = 1.0 - smoothstep(0.03, 0.04, UV.x);
 		// The open mouth is a dark gap that widens with the jaw, framed by thick lips.
 		float mouth = (1.0 - smoothstep(0.06 + 0.4 * mouth_open, 0.16 + 0.45 * mouth_open, abs(gape))) * snout;
 		float lips = (1.0 - smoothstep(0.2, 0.5, abs(gape))) * snout;
 
-		vec2 g = vec2(UV.x * 52.0, UV.y * 36.0);
+		// Scales shrink towards the head and grow towards the tail.
+		vec2 g = vec2(52.0 * (1.25 * UV.x - 0.3 * UV.x * UV.x), UV.y * 36.0);
 		vec2 so;
 		float srnd;
 		float sclear;
@@ -412,9 +456,10 @@ void fragment() {
 		float sr = length(so);
 		// Each scale is brightest towards its free rear edge, with a thin dark rim
 		// there and a soft shadow where the scale in front overlaps it.
-		float scale = 0.5 + 0.5 * smoothstep(-0.4, 0.6, so.x);
-		scale *= 1.0 - 0.55 * smoothstep(0.8, 0.97, sr);
-		scale *= mix(0.45, 1.0, sclear);
+		// Kept soft: strong, the scales read as a pattern of round discs.
+		float scale = 0.62 + 0.38 * smoothstep(-0.4, 0.6, so.x);
+		scale *= 1.0 - 0.35 * smoothstep(0.8, 0.97, sr);
+		scale *= mix(0.62, 1.0, sclear);
 		// Scales sit at slightly different angles and catch the light individually.
 		scale *= 0.85 + 0.3 * srnd;
 		// Below a few pixels per scale, fade to the average brightness.
@@ -431,8 +476,34 @@ void fragment() {
 		vec3 scale_iri = mix(iri_a, iri_b, clamp(shift + (srnd - 0.5) * 0.35 + so.x * 0.15, 0.0, 1.0));
 		col = mix(body_dark, scale_iri, clamp((sheen * 0.85 + 0.1) * iri_strength, 0.0, 1.0));
 		col = mix(col, marble_color * (0.8 + 0.4 * sheen), koi_mask(v_rest));
+		// The head is darker than the flank but not black: a faint sheen of the
+		// body colour, otherwise it read as a shapeless dark blob.
+		col = mix(col, mix(body_dark, iri_a, 0.3), (1.0 - head) * 0.6);
+		// Lateral line: a row of pale pores, one per scale, along the mid-flank.
+		float lateral = (1.0 - smoothstep(0.03, 0.07, abs(sa - 0.12))) * head * smoothstep(0.85, 0.6, UV.x);
+		float pore = 1.0 - smoothstep(0.12, 0.3, length(so - vec2(0.15, 0.0)));
+		col += iri * 0.12 * lateral * pore * scale_detail;
 		// The gill cover has a soft metallic sheen.
 		col += iri * (1.0 - head) * smoothstep(-0.12, -0.02, gd) * 0.22;
+		// Cheeks and gill covers carry finer scales, fading out towards the
+		// snout and the throat; a smooth head looked like plastic.
+		float cheek = (1.0 - head) * smoothstep(0.05, 0.11, UV.x) * smoothstep(0.95, 0.55, abs(sa));
+		if (cheek > 0.0) {
+			vec2 gh = vec2(UV.x * 95.0, UV.y * 64.0);
+			vec2 ho;
+			float hrnd;
+			float hclear;
+			scale_at(gh, ho, hrnd, hclear);
+			float hs = 0.78 + 0.22 * smoothstep(-0.4, 0.6, ho.x);
+			hs *= 1.0 - 0.25 * smoothstep(0.8, 0.97, length(ho));
+			hs *= mix(0.8, 1.0, hclear) * (0.92 + 0.16 * hrnd);
+			float head_detail = clamp(0.35 / max(fwidth(gh.x), 1e-4) - 0.5, 0.0, 1.0);
+			col *= mix(1.0, hs, cheek * head_detail);
+			col += iri * 0.07 * cheek * head_detail * smoothstep(0.85, 1.0, hs);
+		}
+		// The thin rear edge of the gill cover catches the light.
+		float cover_rim = (1.0 - smoothstep(0.0, 0.014, abs(gd + 0.016))) * smoothstep(0.95, 0.6, abs(sa));
+		col += iri * 0.14 * cover_rim * (1.0 - flare);
 		col = mix(col, fin_base, smoothstep(0.8, 1.0, UV.x) * 0.7);
 		// Dark back, brighter flanks, slightly pale belly.
 		col *= mix(0.45, 1.0, smoothstep(1.0, 0.15, sa));

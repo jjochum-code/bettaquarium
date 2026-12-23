@@ -5,12 +5,16 @@ shader_type spatial;
 // fog applied to this surface itself.
 render_mode unshaded, cull_disabled, shadows_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 #include "res://shaders/caustics.gdshaderinc"
 
 // The scene seen by the mirror camera, upside down, in linear HDR.
 uniform sampler2D reflection : filter_linear, repeat_disable;
-// How much wider the mirror camera sees than the main camera.
-uniform float overscan = 1.0;
+// The part of the screen the mirror image spans (u0, v0, u1, v1; screen
+// fractions, top down): only the band where the surface shows. The image is
+// upside down, so v1 is its top row.
+uniform vec4 mirror_rect = vec4(0.0, 0.0, 1.0, 1.0);
 // Multiplies the physical wave speeds. Real ones read as nervous at this scale.
 uniform float wave_speed = 0.35;
 // Slope of each wave component.
@@ -30,6 +34,8 @@ uniform float light_radius = 8.0;
 const float GRAVITY = 392.0;  // 9.81 m/s^2
 const float TENSION = 4.7;  // surface tension / density, 7.3e-5 m^3/s^2
 const int WAVE_COUNT = 8;
+// A wave fades in from this many pixels per wavelength to twice that.
+const float WAVE_MIN_PIXELS = 28.0;
 const int MAX_RIPPLES = 4;
 // Ripple rings: speed of the ring, wavelength and width of the wave train.
 const float RIPPLE_SPEED = 2.2;
@@ -55,8 +61,10 @@ vec2 surface_gradient(vec2 p, float t, float pixel) {
 		float angle = float(i) * 2.39996 + 0.5;
 		vec2 dir = vec2(cos(angle), sin(angle));
 		float k = TAU / wavelength;
-		// Ripples shorter than a few pixels would only shimmer.
-		float detail = clamp(wavelength / (10.0 * pixel) - 1.0, 0.0, 1.0);
+		// Ripples squeezed into a few pixels shift the mirror image row by
+		// row into zigzags and shimmer: seen at a flat angle from below, the
+		// surface is foreshortened hard, so they go early.
+		float detail = clamp(wavelength / (WAVE_MIN_PIXELS * pixel) - 1.0, 0.0, 1.0);
 		float phase = k * dot(dir, p) - angular_frequency(k) * t * wave_speed + float(i) * 1.7;
 		grad += dir * (steepness * cos(phase) * detail);
 		wavelength *= 0.7;
@@ -68,7 +76,7 @@ vec2 surface_gradient(vec2 p, float t, float pixel) {
 // short wave train on an expanding circle, flattening as it spreads and dies.
 vec2 ripple_gradient(vec2 p, float pixel) {
 	vec2 grad = vec2(0.0);
-	float detail = clamp(RIPPLE_WAVELENGTH / (10.0 * pixel) - 1.0, 0.0, 1.0);
+	float detail = clamp(RIPPLE_WAVELENGTH / (WAVE_MIN_PIXELS * pixel) - 1.0, 0.0, 1.0);
 	for (int i = 0; i < MAX_RIPPLES; i++) {
 		vec4 rp = ripples[i];
 		if (rp.w <= 0.0) {
@@ -92,6 +100,7 @@ vec2 ripple_gradient(vec2 p, float pixel) {
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 void fragment() {
@@ -108,14 +117,20 @@ void fragment() {
 	vec3 r = reflect(to_surface / max(dist, 1e-4), n);
 	vec3 m = vec3(r.x, -r.y, r.z);
 	vec4 clip = PROJECTION_MATRIX * VIEW_MATRIX * vec4(m, 0.0);
+	// Measured from where the flat surface would send the ray, not from this
+	// pixel: refraction at the front pane moves the pixel, and the mirror
+	// image moves with it.
+	vec4 flat_clip = PROJECTION_MATRIX * VIEW_MATRIX * vec4(to_surface, 0.0);
 	vec2 offset = vec2(0.0);
-	if (clip.w > 1e-4) {
-		offset = clip.xy / clip.w * 0.5 + 0.5 - SCREEN_UV;
+	if (clip.w > 1e-4 && flat_clip.w > 1e-4) {
+		offset = clip.xy / clip.w - flat_clip.xy / flat_clip.w;
+		offset *= 0.5;
 	}
 	float jump = length(fwidth(offset)) / max(length(fwidth(SCREEN_UV)), 1e-6);
 	offset *= clamp(max_jump / max(jump, 1e-4), 0.0, 1.0);
 	vec2 uv = SCREEN_UV + offset;
-	uv = (vec2(uv.x, 1.0 - uv.y) - 0.5) / overscan + 0.5;
+	uv = vec2((uv.x - mirror_rect.x) / (mirror_rect.z - mirror_rect.x),
+			(mirror_rect.w - uv.y) / (mirror_rect.w - mirror_rect.y));
 	uv = clamp(uv, vec2(0.001), vec2(0.999));
 	vec3 mirror = texture(reflection, uv).rgb;
 

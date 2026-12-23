@@ -4,6 +4,8 @@ shader_type spatial;
 // rim. COLOR.r: 0 at the leaf, 1 at the tip.
 render_mode cull_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 #include "res://shaders/plant_motion.gdshaderinc"
 
 uniform vec3 young : source_color = vec3(0.55, 0.55, 0.45);
@@ -14,6 +16,7 @@ varying float v_along;
 void vertex() {
 	v_along = COLOR.r;
 	VERTEX += plant_motion(VERTEX, COLOR.r, COLOR.g, TIME);
+	APPLY_REFRACTION;
 }
 
 void fragment() {

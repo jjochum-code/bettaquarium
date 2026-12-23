@@ -12,6 +12,8 @@ shader_type spatial;
 // Premultiplied alpha: reflections are not dimmed by the pane's low opacity.
 render_mode blend_premul_alpha, depth_draw_never, cull_back, shadows_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 // Axis of the pane's thickness, and the direction from the pane into the
 // tank, in object space (the panes are not rotated).
 uniform vec3 thin_axis = vec3(0.0, 0.0, 1.0);
@@ -46,6 +48,7 @@ void vertex() {
 	v_broad = step(0.5, abs(dot(NORMAL, thin_axis)));
 	v_inner = step(0.5, dot(NORMAL, inward));
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 float hash21(vec2 p) {

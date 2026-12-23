@@ -8,6 +8,8 @@ shader_type spatial;
 //   on the stalk; COLOR.r how free it is to move; COLOR.g per-leaf random.
 render_mode cull_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 #include "res://shaders/plant_motion.gdshaderinc"
 
 uniform vec3 base_color : source_color = vec3(0.12, 0.25, 0.08);
@@ -44,6 +46,7 @@ float noise2(vec2 p) {
 void vertex() {
 	v_seed = COLOR.g;
 	VERTEX += plant_motion(VERTEX, COLOR.r, COLOR.g, TIME);
+	APPLY_REFRACTION;
 }
 
 void fragment() {

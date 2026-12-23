@@ -3,6 +3,8 @@ shader_type spatial;
 // water over their lifetime; outside it they are hidden.
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 uniform vec4 color : source_color = vec4(0.7, 1.0, 0.9, 0.35);
 uniform vec3 water_min;
 uniform vec3 water_max;
@@ -20,6 +22,7 @@ void vertex() {
 	float scale = length(MODEL_MATRIX[0].xyz);
 	MODELVIEW_MATRIX = VIEW_MATRIX * billboard * mat4(vec4(scale, 0.0, 0.0, 0.0),
 			vec4(0.0, scale, 0.0, 0.0), vec4(0.0, 0.0, scale, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+	APPLY_REFRACTION;
 }
 
 void fragment() {

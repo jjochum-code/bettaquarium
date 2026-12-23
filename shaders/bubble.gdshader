@@ -7,10 +7,16 @@ shader_type spatial;
 // marble, not as air.
 render_mode unshaded, cull_back, shadows_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 uniform vec3 silver : source_color = vec3(0.78, 0.9, 0.95);
 uniform vec3 core : source_color = vec3(0.08, 0.2, 0.25);
 // Direction the lamp's light travels, in world space.
 uniform vec3 light_direction = vec3(-0.37, -0.93, 0.0);
+
+void vertex() {
+	APPLY_REFRACTION;
+}
 
 void fragment() {
 	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);

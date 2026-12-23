@@ -4,6 +4,8 @@ shader_type spatial;
 // Seen through the water, the murk softens it further.
 render_mode unshaded, shadows_disabled;
 
+#include "res://shaders/refraction.gdshaderinc"
+
 uniform vec3 deep : source_color = vec3(0.01, 0.025, 0.04);
 uniform vec3 glow : source_color = vec3(0.18, 0.5, 0.6);
 uniform float glow_strength = 0.35;
@@ -29,6 +31,7 @@ float noise(vec2 p) {
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 void fragment() {

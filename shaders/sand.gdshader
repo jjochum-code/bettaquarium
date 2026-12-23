@@ -1,4 +1,6 @@
 shader_type spatial;
+
+#include "res://shaders/refraction.gdshaderinc"
 // Fine aquarium sand. Grains are mapped along the axis the surface faces, so
 // the top and the cross-section behind the front pane both look right. Dark
 // mulm settles in the hollows; the pebbles are real stones (pebbles.gd). The
@@ -39,6 +41,7 @@ float octave(vec2 p, float scale) {
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 void fragment() {

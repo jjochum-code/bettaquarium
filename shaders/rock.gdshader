@@ -1,4 +1,6 @@
 shader_type spatial;
+
+#include "res://shaders/refraction.gdshaderinc"
 // Blue-grey stone of the kind sold as Seiryu: mottled, with weathered pale
 // edges, dark hollows stained a little rusty, a fine net of white calcite
 // veins, a faint film of algae where the light falls, and the caustics of the
@@ -74,6 +76,7 @@ void vertex() {
 	v_world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	v_open = COLOR.r;
 	v_worn = COLOR.g;
+	APPLY_REFRACTION;
 }
 
 void fragment() {

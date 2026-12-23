@@ -81,6 +81,18 @@ const HOLD_DAMPING := 3.2
 const MAX_DELTA := 0.05
 ## Speed at which the swimming animation reaches full intensity.
 const FULL_PACE_SPEED := 1.2
+## The body follows the head's path: the tail still points the old way while
+## the head swings round, so a turn curls the fish into a C instead of
+## pivoting it stiffly. Swimming, the tail runs along the path in the time it
+## takes to cover a body length; on the spot it swings round at TAIL_FOLLOW.
+const BODY_LENGTH := 1.0
+const TAIL_FOLLOW := 1.0
+## Body curve per radian between head and tail heading.
+const TURN_BEND := 1.1
+## A fish turns stroke by stroke: each beat of the tail swings the head
+## round, between beats it glides. Share of the turn rate that comes and goes
+## with the beat.
+const TURN_PULSE := 0.55
 
 
 ## Steering tuning for the current state, see _steering().
@@ -183,14 +195,24 @@ var _time := 0.0
 var _yaw := PI * 0.5
 var _pitch := 0.0
 var _yaw_vel := 0.0
+## Heading of the tail, lagging behind _yaw and _pitch.
+var _tail_yaw := PI * 0.5
+var _tail_pitch := 0.0
 var _pitch_vel := 0.0
 var _speed := 0.0
 
 var _swim_phase := 0.0
 var _pect_phase := 0.0
+var _pect_turn := 0.0
+## From the fin roots out to the tips of long fins, each slower and softer
+## than the last: a jolt runs out through the fin as a wave and the tips
+## swing on after it, instead of the whole fin shifting at once.
 var _fin_drag := Spring.new(30.0, 6.5)
-## Long fins: slower, softer and swinging further.
+var _fin_drag_mid := Spring.new(14.0, 3.6)
 var _fin_drag_slow := Spring.new(7.0, 1.8)
+var _fin_drag_tip := Spring.new(3.5, 1.6)
+## The body's curve as the long fins feel it: late, and overshooting.
+var _bend_trail := Spring.new(6.0, 3.4)
 var _mouth_open := 0.0
 var _gill_open := 0.0
 var _eye_targets: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -301,11 +323,12 @@ func _apply_look(colors: Dictionary, fins: Dictionary, shape: Dictionary) -> voi
 
 	# The iris picks up a hint of the body's sheen, and the socket blends into
 	# the head instead of forming a black ring.
-	var iris := Color(0.5, 0.38, 0.18).lerp(colors.iri_a, 0.4) * 0.8
+	var iris := Color(0.62, 0.45, 0.2).lerp(colors.iri_a, 0.25)
 	var rim: Color = colors.body_dark * 0.5
 	for eye in _eyes:
 		var mat := eye.material_override as ShaderMaterial
 		mat.set_shader_parameter("iris_light", iris)
+		mat.set_shader_parameter("iris_sheen", colors.iri_a)
 		mat.set_shader_parameter("rim_color", rim)
 
 
@@ -476,10 +499,13 @@ func _steer(s: Steering, delta: float) -> void:
 
 	# Turn rates are eased too, so a new target never snaps the body round.
 	_yaw_vel = lerpf(_yaw_vel, want_yaw_vel, _damp(s.turn_ease, delta))
-	_yaw += _yaw_vel * delta
+	_yaw += _yaw_vel * delta * (1.0 + TURN_PULSE * sin(_swim_phase - 1.2))
 	var want_pitch_vel := clampf((want_pitch - _pitch) * 2.0, -s.pitch_rate, s.pitch_rate)
 	_pitch_vel = lerpf(_pitch_vel, want_pitch_vel, _damp(2.0, delta))
 	_pitch += _pitch_vel * delta
+	var follow := exp(-(TAIL_FOLLOW + absf(_speed) / BODY_LENGTH) * delta)
+	_tail_yaw = _yaw - wrapf(_yaw - _tail_yaw, -PI, PI) * follow
+	_tail_pitch = _pitch - (_pitch - _tail_pitch) * follow
 
 	var accel := s.accel if want_speed > _speed else s.decel
 	_speed = lerpf(_speed, want_speed, _damp(accel, delta))
@@ -521,7 +547,9 @@ func _animate_swimming(delta: float) -> void:
 	# Resting fins hang down.
 	var drag_target := Vector3(-_yaw_vel * 0.1, _pitch_vel * 0.1 - 0.05 * (1.0 - pace) - 0.08 * _rest, _speed * 0.05)
 	_mat.set_shader_parameter("drag", _fin_drag.update(drag_target, delta))
+	_mat.set_shader_parameter("drag_mid", _fin_drag_mid.update(drag_target * 1.2, delta))
 	_mat.set_shader_parameter("drag_slow", _fin_drag_slow.update(drag_target * 1.4, delta))
+	_mat.set_shader_parameter("drag_tip", _fin_drag_tip.update(drag_target * 1.6, delta))
 
 	# At rest the trunk keeps flexing slowly from side to side.
 	var idle_flex := (sin(_time * 0.9) * 0.05 + sin(_time * 0.37) * 0.03) * (1.0 - pace)
@@ -529,10 +557,18 @@ func _animate_swimming(delta: float) -> void:
 	_mat.set_shader_parameter("swim_amp", lerpf(0.02, 0.075, pace) + burst * 0.03 + absf(_yaw_vel) * 0.012)
 	# A shiver runs through the body at the end of a yawn.
 	var shiver := sin(_time * 18.0) * 0.04 * smoothstep(0.55, 0.7, yawn) * (1.0 - smoothstep(0.85, 1.0, yawn))
-	_mat.set_shader_parameter("bend", clampf(-_yaw_vel * 0.2 + idle_flex * (1.0 - 0.6 * _rest) + shiver, -0.35, 0.35))
-	_mat.set_shader_parameter("bend_v", clampf(_pitch_vel * 0.25, -0.3, 0.3))
+	var turn_lag := wrapf(_yaw - _tail_yaw, -PI, PI)
+	var bend := clampf(-turn_lag * TURN_BEND + idle_flex * (1.0 - 0.6 * _rest) + shiver, -0.8, 0.8)
+	var bend_v := clampf((_pitch - _tail_pitch) * TURN_BEND, -0.5, 0.5)
+	_mat.set_shader_parameter("bend", bend)
+	_mat.set_shader_parameter("bend_v", bend_v)
+	var trail := _bend_trail.update(Vector3(bend, bend_v, 0.0), delta)
+	# Bounded: in a bolt the tail fin otherwise wraps round the body like a cape.
+	_mat.set_shader_parameter("bend_trail", Vector2(clampf(trail.x, -0.7, 0.7), clampf(trail.y, -0.45, 0.45)))
 	_mat.set_shader_parameter("pect_phase", _pect_phase)
 	_mat.set_shader_parameter("pect_amp", lerpf(1.0, 0.35, pace) * (1.0 - 0.3 * _rest))
+	_pect_turn = lerpf(_pect_turn, clampf(_yaw_vel * 0.6, -1.0, 1.0), _damp(4.0, delta))
+	_mat.set_shader_parameter("pect_turn", _pect_turn)
 	# Fins fold and pull taut at speed, and open up and billow when idling.
 	# Flaring, every fin stands out stiff; resting, they fold a little.
 	var spread := lerpf(1.0, 0.8, pace) + 0.3 * _flare - 0.15 * _rest + 0.15 * sin(clampf(yawn, 0.0, 1.0) * PI)

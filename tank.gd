@@ -7,6 +7,7 @@ const WaterSurface := preload("res://water_surface.gd")
 const GLASS_SHADER := preload("res://shaders/glass.gdshader")
 const SAND_SHADER := preload("res://shaders/sand.gdshader")
 const BACKDROP_SHADER := preload("res://shaders/backdrop.gdshader")
+const PLAIN_SHADER := preload("res://shaders/plain.gdshader")
 
 ## Outer size; the bottom glass rests on y = 0, centred on x and z.
 const SIZE := Vector3(16.0, 10.0, 10.0)
@@ -60,6 +61,9 @@ static func swim_area(fin_room_top: float, fin_room_bottom: float, fin_room_side
 
 
 func _ready() -> void:
+	var water := interior()
+	RenderingServer.global_shader_parameter_set("water_box_min", water.position)
+	RenderingServer.global_shader_parameter_set("water_box_max", water.end)
 	_add_glass()
 	_add_seams()
 	_add_background()
@@ -84,6 +88,7 @@ func _add_glass() -> void:
 	for pane: Array in panes:
 		var mesh := BoxMesh.new()
 		mesh.size = pane[0]
+		_subdivide(mesh)
 		var mat := ShaderMaterial.new()
 		mat.shader = GLASS_SHADER
 		mat.set_shader_parameter("thin_axis", (pane[2] as Vector3).abs())
@@ -95,9 +100,10 @@ func _add_glass() -> void:
 
 ## Black silicone along the inner edges, where the panes are glued together.
 func _add_seams() -> void:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.012, 0.012, 0.014)
-	mat.roughness = 0.45
+	var mat := ShaderMaterial.new()
+	mat.shader = PLAIN_SHADER
+	mat.set_shader_parameter("albedo", Color(0.012, 0.012, 0.014))
+	mat.set_shader_parameter("roughness", 0.45)
 	var inner := interior()
 	var bead := 0.12
 	var top := SIZE.y - 0.05
@@ -105,14 +111,17 @@ func _add_seams() -> void:
 		for z: float in [inner.position.z, inner.end.z]:
 			var mesh := BoxMesh.new()
 			mesh.size = Vector3(bead, top - GLASS, bead)
+			_subdivide(mesh)
 			_add_box(mesh, mat, Vector3(x, (top + GLASS) * 0.5, z))
 	for z: float in [inner.position.z, inner.end.z]:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(inner.size.x, bead, bead)
+		_subdivide(mesh)
 		_add_box(mesh, mat, Vector3(0.0, GLASS, z))
 	for x: float in [inner.position.x, inner.end.x]:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(bead, bead, inner.size.z)
+		_subdivide(mesh)
 		_add_box(mesh, mat, Vector3(x, GLASS, 0.0))
 
 
@@ -128,6 +137,7 @@ func _add_background() -> void:
 	var z := -SIZE.z * 0.5 - 0.01
 	var below := BoxMesh.new()
 	below.size = Vector3(SIZE.x, SURFACE_Y, 0.01)
+	_subdivide(below)
 	var film := _add_box(below, mat, Vector3(0.0, SURFACE_Y * 0.5, z))
 	film.layers = 1
 	var above := BoxMesh.new()
@@ -253,6 +263,45 @@ func _add_reflections() -> void:
 
 
 ## Tank parts never show in the mirror image of the water surface.
+## Refraction at the front pane moves each vertex on screen and bends straight
+## lines into curves: long edges need points along them, about every 2 cm.
+static func _subdivide(mesh: BoxMesh) -> void:
+	mesh.subdivide_width = ceili(mesh.size.x / 0.8)
+	mesh.subdivide_height = ceili(mesh.size.y / 0.8)
+	mesh.subdivide_depth = ceili(mesh.size.z / 0.8)
+
+
+## Where a point in the water shows up for an eye in front of the tank,
+## bent at the front pane. Twin of apparent_position() in
+## shaders/refraction.gdshaderinc, for clicks on the fish.
+static func apparent_position(p: Vector3, eye: Vector3) -> Vector3:
+	var water := interior()
+	var front := water.end.z
+	var h := eye.z - front
+	var depth := front - p.z
+	if h <= 0.01 or depth <= 0.0 or p.y > water.end.y:
+		return p
+	var through_water := minf(depth, water.size.z)
+	var air := depth - through_water
+	var lateral := Vector2(p.x - eye.x, p.y - eye.y)
+	var l := lateral.length()
+	var t := l / (h + air + through_water / WATER_IOR)
+	var tw := t / WATER_IOR
+	for i in 4:
+		var c := 1.0 / sqrt(1.0 + t * t)
+		var sw := t * c / WATER_IOR
+		var cw2 := maxf(1.0 - sw * sw, 1e-4)
+		tw = sw / sqrt(cw2)
+		var dtw := c * c * c / WATER_IOR / sqrt(cw2 * cw2 * cw2)
+		var f := (h + air) * t + through_water * tw - l
+		t = maxf(t - f / (h + air + through_water * dtw), 0.0)
+	var dir := lateral / l if l > 1e-5 else Vector2.ZERO
+	var cross_at := Vector3(eye.x + dir.x * h * t, eye.y + dir.y * h * t, front)
+	var path := h * sqrt(1.0 + t * t) + through_water * sqrt(1.0 + tw * tw) / WATER_IOR \
+			+ air * sqrt(1.0 + t * t)
+	return eye + (cross_at - eye).normalized() * path
+
+
 func _add_box(mesh: BoxMesh, mat: Material, center: Vector3) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.mesh = mesh

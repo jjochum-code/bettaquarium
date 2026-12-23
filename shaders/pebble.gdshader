@@ -1,4 +1,6 @@
 shader_type spatial;
+
+#include "res://shaders/refraction.gdshaderinc"
 // A small stone in the sand: the instance colour, a fine speckle of mineral
 // grains, darker where it sits in the sand, and the caustics on its top.
 
@@ -19,6 +21,7 @@ void vertex() {
 	v_tint = COLOR.rgb * COLOR.rgb;
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 void fragment() {

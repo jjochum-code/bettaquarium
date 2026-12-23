@@ -14,6 +14,7 @@ const Rock := preload("res://rock.gd")
 const Pebbles := preload("res://pebbles.gd")
 const Room := preload("res://room.gd")
 const Tank := preload("res://tank.gd")
+const PLAIN_SHADER := preload("res://shaders/plain.gdshader")
 const WaterSurface := preload("res://water_surface.gd")
 const MOTES_SHADER := preload("res://shaders/motes.gdshader")
 const LENS_SHADER := preload("res://shaders/lens.gdshader")
@@ -76,6 +77,7 @@ const HELP := [
 	["Cmd+F", "Fullscreen"],
 	["B", "Plain room / neon apartment"],
 	["P", "Plants on / off"],
+	["R", "Refraction at the glass on / off"],
 	["I", "Frame rate on / off"],
 	["H", "Show these keys"],
 	["Esc", "Quit"],
@@ -100,6 +102,8 @@ var _cam_focus := Vector3.ZERO
 
 # Close view framing, from _fit_view().
 var _close_dist := 4.6
+## Seen through the front pane, the water looks shallower (shaders/refraction.gdshaderinc).
+var _refraction := true
 var _close_half_view := Vector2(3.0, 1.5)
 var _close_center := Vector3.ZERO
 var _tank_dist := 25.0
@@ -186,8 +190,11 @@ func _process(delta: float) -> void:
 	var close_focus := _close_center + (_fish.position - _close_center) * Vector3(0.4, 0.4, 0.3)
 	# Only a slight sway: turned further, the water line on the front pane
 	# visibly tilts.
+	# Through the glass the fish looks closer and larger than it is: step back
+	# by that much, so it still shows life-size.
+	var step_back := CLOSE_DEPTH_BEHIND_GLASS * (1.0 - 1.0 / Tank.WATER_IOR) if _refraction else 0.0
 	var close_eye := _close_center + Vector3(sin(_time * 0.07) * 0.3,
-			0.3 + sin(_time * 0.05) * 0.2, _close_dist)
+			0.3 + sin(_time * 0.05) * 0.2, _close_dist + step_back)
 	var front := Tank.SIZE.z * 0.5
 	var tank_focus := Vector3(0.0, (TANK_FRAME_BOTTOM + TANK_FRAME_TOP) * 0.5, front)
 	var tank_eye := Vector3(sin(_time * 0.05) * 0.3, Tank.SURFACE_Y - TANK_EYE_BELOW_SURFACE,
@@ -295,6 +302,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_help_time = HELP_TIME
 		KEY_B:
 			_set_apartment(not _apartment)
+		KEY_R:
+			_refraction = not _refraction
+			RenderingServer.global_shader_parameter_set("refraction", 1.0 if _refraction else 0.0)
 		KEY_P:
 			_decor.visible = not _decor.visible
 			_update_obstacles()
@@ -308,12 +318,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## A click on the fish is a finger tapping the glass in front of it.
 func _poke(at: Vector2) -> void:
-	if _camera.is_position_behind(_fish.position):
+	# Where the fish shows up, bent at the front pane.
+	var seen := _fish.position
+	if _refraction:
+		seen = Tank.apparent_position(seen, _camera.global_position)
+	if _camera.is_position_behind(seen):
 		return
-	var dist := _camera.global_position.distance_to(_fish.position)
+	var dist := _camera.global_position.distance_to(seen)
 	var px_per_unit := get_viewport().get_visible_rect().size.y / (2.0 * dist * tan(deg_to_rad(FOV * 0.5)))
 	# About the fish's half length, fins included.
-	if at.distance_to(_camera.unproject_position(_fish.position)) > 0.9 * px_per_unit:
+	if at.distance_to(_camera.unproject_position(seen)) > 0.9 * px_per_unit:
 		return
 	_fish.startle(_camera.project_position(at, dist))
 
@@ -359,9 +373,10 @@ func _sand_puff(at: Vector3) -> void:
 	grain.height = 0.012
 	grain.radial_segments = 4
 	grain.rings = 2
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.55, 0.5, 0.4)
-	mat.roughness = 0.9
+	var mat := ShaderMaterial.new()
+	mat.shader = PLAIN_SHADER
+	mat.set_shader_parameter("albedo", Color(0.55, 0.5, 0.4))
+	mat.set_shader_parameter("roughness", 0.9)
 	grain.material = mat
 	var puff := CPUParticles3D.new()
 	puff.mesh = grain

@@ -5,6 +5,8 @@ extends Node3D
 const Rock := preload("res://rock.gd")
 const Tank := preload("res://tank.gd")
 const WaterSurface := preload("res://water_surface.gd")
+const PLAIN_SHADER := preload("res://shaders/plain.gdshader")
+const PLAIN_CLEAR_SHADER := preload("res://shaders/plain_clear.gdshader")
 
 ## Emitted when the pellet drops onto the water.
 signal landed
@@ -41,13 +43,12 @@ func _ready() -> void:
 	sphere.height = RADIUS * 1.7
 	sphere.radial_segments = 12
 	sphere.rings = 6
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.75, 0.38, 0.12)
-	mat.roughness = 0.45
+	var mat := ShaderMaterial.new()
+	mat.shader = PLAIN_SHADER
+	mat.set_shader_parameter("albedo", Color(0.75, 0.38, 0.12))
+	mat.set_shader_parameter("roughness", 0.45)
 	# A faint glow keeps the pellet readable against the dark water.
-	mat.emission_enabled = true
-	mat.emission = Color(0.6, 0.3, 0.1)
-	mat.emission_energy_multiplier = 0.25
+	mat.set_shader_parameter("emission", Color(0.6, 0.3, 0.1) * 0.25)
 	sphere.material = mat
 	_mesh = MeshInstance3D.new()
 	_mesh.mesh = sphere
@@ -122,11 +123,10 @@ func _burst(count: int, color: Color, gravity: Vector3, speed: float,
 	dot.height = 0.012
 	dot.radial_segments = 6
 	dot.rings = 3
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = 0.1
-	if color.a < 1.0:
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var mat := ShaderMaterial.new()
+	mat.shader = PLAIN_CLEAR_SHADER if color.a < 1.0 else PLAIN_SHADER
+	mat.set_shader_parameter("albedo", color)
+	mat.set_shader_parameter("roughness", 0.1)
 	dot.material = mat
 
 	var particles := CPUParticles3D.new()

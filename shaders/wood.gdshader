@@ -1,4 +1,6 @@
 shader_type spatial;
+
+#include "res://shaders/refraction.gdshaderinc"
 // Driftwood that has lain in water for years: dark brown, fine grain along
 // the branches, cracks, worn paler where edges stick out, and a film of algae
 // on top. UV.x around a branch, UV.y along it in tank units.
@@ -27,6 +29,7 @@ float noise2(vec2 p) {
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	APPLY_REFRACTION;
 }
 
 void fragment() {

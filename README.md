@@ -17,6 +17,7 @@ Everything is generated in code: the fish, its fins, colours and behaviour, the 
 - **Feeding.** Drop a pellet and the fish notices it, approaches, pauses to aim, then strikes with its mouth opening and chews.
 - **Plants and hardscape.** Vallisneria at the back, Cryptocoryne rosettes in front, Anubias tied onto the stone, frogbit floating at the surface with long hanging roots, and a piece of driftwood. The leaves have midribs and veins and let light through; everything sways in a slight current and gives way when the fish swims through. Press `P` to see the bare tank.
 - **Stone, sand and glass.** A procedural stone with fracture faces, erosion runnels and quartz veins, real pebbles half sunk in the sand, mulm in the hollows, a meniscus and a limescale line at the waterline, condensation above it. From inside, the side panes mirror the tank the way real glass does at a flat angle.
+- **Refraction at the front pane.** Seen through the glass, the water bends the light: the tank looks shallower than it is, and everything in it closer and larger, as with a real aquarium. Every vertex in the water is drawn where the bent ray through the pane shows it. Press `R` to compare.
 - **The room.** By default the tank stands in a dark room in front of a wall. Press `B` and it stands in a neon-lit city apartment instead, out of focus behind it and visible through the side panes.
 - **Real colour morphs and fin types.** Halfmoon, rosetail, delta, veiltail, crowntail, double tail, plakat and others, in colours such as royal blue, red dragon, mustard gas, koi, butterfly and cellophane. They are combined the way they occur in the hobby.
 
@@ -43,6 +44,7 @@ Or open `project.godot` in the Godot editor and press F5.
 | `Cmd+F` / `F11` | Toggle fullscreen |
 | `B` | Switch the room: plain wall, or a neon-lit city apartment the tank stands in |
 | `P` | Plants and hardscape on / off |
+| `R` | Refraction at the front pane on / off |
 | `I` | Show the frame rate |
 | `H` | Show the keys again (they are shown at start, then fade) |
 | `Esc` | Quit |
