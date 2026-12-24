@@ -16,7 +16,7 @@ signal exhaled(at: Vector3)
 ## The mouth struck the sand while searching it for crumbs.
 signal pecked(at: Vector3)
 
-enum State { CRUISE, HOVER, DART, FEED, BREATHE, FLEE, FLARE, REST, YAWN, FORAGE }
+enum State { CRUISE, HOVER, DART, FEED, BREATHE, FLEE, FLARE, REST, YAWN, FORAGE, INSPECT }
 ## Approach, pause briefly to aim, lunge with the mouth opening, chew.
 enum Feed { APPROACH, AIM, STRIKE, CHEW }
 ## Up to the surface, gulp air there, then back down.
@@ -72,6 +72,12 @@ const PECKS := Vector2i(3, 6)
 const PECK_EVERY := Vector2(1.0, 2.2)
 const PECK_TIME := 0.8
 const PECK_REACH := 0.26
+## Snails: the fish swims over, looks at one closely with both eyes, its nose
+## this far from the shell, and now and then nips at it, which makes it pull in.
+const INSPECT_TIME := Vector2(5.0, 11.0)
+const INSPECT_NOSE := 0.42
+const NIP_TIME := 0.5
+const NIP_REACH := 0.32
 ## For this long after a meal the fish searches the sand for crumbs.
 const AFTER_MEAL := 60.0
 ## Holding a spot, the fish is drawn to it as by a critically damped spring.
@@ -134,6 +140,8 @@ class Spring:
 ## rests on the bottom or picks at it.
 var surface_y := INF
 var glass_z := INF
+## The snails in the tank: an array of [shell centre, surface normal].
+var snails := func() -> Array: return []
 var floor_height := func(_x: float, _z: float) -> float: return -INF
 
 ## Where the fish's centre may go, set by the scene.
@@ -178,6 +186,11 @@ var _applied_offset := Vector3.ZERO
 ## from swimming to holding is seamless.
 var _hold_vel := Vector3.ZERO
 var _flare_point := Vector3.ZERO
+var _inspect_point := Vector3.ZERO
+var _inspect_index := 0
+var _nip_time := -1.0
+var _next_nip := 0.0
+var _nips_left := 0
 var _mirror_timer := 0.0
 var _special_timer := 0.0
 ## The sand the fish rests on, or far below when it rests in open water.
@@ -370,7 +383,7 @@ func _update_target(food: Food, delta: float) -> float:
 	elif _state == State.FLEE:
 		if _state_time <= 0.0 or position.distance_to(_target) < 0.4:
 			_hover(_rng.randf_range(1.0, 2.5))
-	elif _state == State.FLARE or _state == State.REST or _state == State.FORAGE:
+	elif _state == State.FLARE or _state == State.REST or _state == State.FORAGE or _state == State.INSPECT:
 		_update_act(delta)
 	elif _state == State.YAWN:
 		if _state_time <= 0.0:
@@ -419,7 +432,7 @@ func _steering(remaining: float) -> Steering:
 					s.accel = 4.0
 					s.max_pitch = 1.0
 					s.pitch_rate = 2.2
-		State.FLARE, State.REST, State.FORAGE:
+		State.FLARE, State.REST, State.FORAGE, State.INSPECT:
 			s.wander = 0.0
 			s.decel = 2.0
 			s.speed = 0.0 if _act == Act.DO else clampf(position.distance_to(_hold_point) * 0.8, 0.15, 1.0)
@@ -429,6 +442,9 @@ func _steering(remaining: float) -> Steering:
 				# A rival in sight: straight there.
 				s.speed = clampf(position.distance_to(_hold_point), 0.3, 1.2)
 				s.turn_rate = 2.0
+			if _state == State.INSPECT and _act == Act.GO:
+				# Curious, but careful: a slow approach.
+				s.speed = clampf(position.distance_to(_hold_point) * 0.6, 0.12, 0.6)
 		State.YAWN:
 			s.speed = 0.0
 		State.FEED:
@@ -518,14 +534,17 @@ func _steer(s: Steering, delta: float) -> void:
 		position += -basis.z * _speed * delta
 	if not at_surface and not _holding():
 		position.y += sin(_time * 0.9) * 0.12 * delta
-	position = _push_out_of_obstacle(position).clamp(_bounds.position, _bounds.end)
+	# A nip at a snail on a pane reaches past the room the fins otherwise
+	# keep from the glass: only the resting position is kept inside.
+	var jab := _applied_offset if _state == State.INSPECT and _holding() else Vector3.ZERO
+	position = _push_out_of_obstacle(position - jab).clamp(_bounds.position, _bounds.end) + jab
 	# Never into the sand; back up to swimming height gently, or the fish
 	# jumps when it leaves the bottom.
 	var ground: float = floor_height.call(position.x, position.z)
 	# The hard limit sits a little below lying height, so gliding over the
 	# bumps of the sand stays smooth.
 	position.y = maxf(position.y, ground + BELLY * 0.7)
-	var down_low := _state == State.REST or _state == State.FORAGE
+	var down_low := _state == State.REST or _state == State.FORAGE or _state == State.INSPECT
 	if not down_low and position.y < ground + CLEARANCE:
 		position.y = lerpf(position.y, ground + CLEARANCE, _damp(1.5, delta))
 
@@ -647,6 +666,8 @@ func _update_eyes(food: Food, delta: float) -> void:
 			_eye_targets[i] = food.position
 		elif _state == State.FLARE:
 			_eye_targets[i] = _flare_point
+		elif _state == State.INSPECT and _act == Act.DO:
+			_eye_targets[i] = _inspect_point
 		else:
 			_eye_next_glance[i] -= delta
 			if _eye_next_glance[i] <= 0.0:
@@ -688,6 +709,8 @@ func _update_mouth(remaining: float, delta: float) -> void:
 		want_gill = wide * 1.2
 	elif _state == State.FORAGE and _peck_time >= 0.0:
 		want_mouth = 0.9 if _peck_time > PECK_TIME * 0.3 and _peck_time < PECK_TIME * 0.6 else 0.15
+	elif _state == State.INSPECT and _nip_time >= 0.0:
+		want_mouth = 0.8 if _nip_time > NIP_TIME * 0.3 and _nip_time < NIP_TIME * 0.6 else 0.1
 	elif _state == State.FLARE:
 		want_mouth = 0.15 * _flare
 	elif _state == State.REST:
@@ -861,6 +884,8 @@ func _start_special() -> bool:
 		_mirror_timer = _rng.randf_range(MIRROR_COOLDOWN.x, MIRROR_COOLDOWN.y)
 		_start_flare(Vector3(position.x, position.y, glass_z), _rng.randf_range(FLARE_TIME.x, FLARE_TIME.y))
 		return true
+	if _rng.randf() < 0.18 and _start_inspect():
+		return true
 	var night := _is_night()
 	if _rng.randf() < (0.12 if night else 0.05):
 		return _start_rest(night)
@@ -931,6 +956,48 @@ func _start_forage() -> bool:
 	return false
 
 
+## Swims over to the nearest snail it can reach.
+func _start_inspect() -> bool:
+	var best := INF
+	var found := false
+	var all: Array = snails.call()
+	for i in all.size():
+		var snail: Array = all[i]
+		var shell: Vector3 = snail[0]
+		var normal: Vector3 = snail[1]
+		# Off the surface the snail sits on, from the open water and a little
+		# above, so the fish looks down at it rather than straight along a
+		# pane. Tried from a few sides, for plants in the way; pulled in to
+		# where the fins have room, as long as the nose still reaches.
+		var spot := Vector3.INF
+		for k in 4:
+			var inward := Vector3(-shell.x, 0.0, -shell.z).normalized().rotated(Vector3.UP, k * PI * 0.5) * 0.3
+			var out := (normal + Vector3.UP * 0.3 + inward).normalized()
+			var p := (shell + out * (INSPECT_NOSE + 0.5)).clamp(_bounds.position, _bounds.end)
+			if p.distance_to(shell) < INSPECT_NOSE + 0.5 + NIP_REACH * 0.8 and _within_reach(p) \
+					and not _inside_obstacle(p):
+				spot = p
+				break
+		if spot == Vector3.INF:
+			continue
+		# Nearer ones first, and those towards the front, where one sees them.
+		var d := position.distance_to(spot) + (_bounds.end.z - shell.z) * 0.4 + _rng.randf() * 1.5
+		if d < best:
+			best = d
+			found = true
+			_hold_point = spot
+			_inspect_point = shell
+			_inspect_index = i
+	if not found:
+		return false
+	var spot := _hold_point
+	_begin_act(State.INSPECT, spot, _rng.randf_range(INSPECT_TIME.x, INSPECT_TIME.y))
+	_nips_left = _rng.randi_range(0, 2)
+	_next_nip = _rng.randf_range(1.5, 3.0)
+	_nip_time = -1.0
+	return true
+
+
 func _yawn() -> void:
 	_hold_vel = -basis.z * _speed if not _holding() else _hold_vel
 	_state = State.YAWN
@@ -957,7 +1024,7 @@ func _update_act(delta: float) -> void:
 		# Head for a point above the spot and sink the last bit, gliding (see
 		# _steer): a spot right below would be circled, as the fish cannot
 		# dive straight down.
-		var above := 0.5 if _state != State.FLARE else 0.0
+		var above := 0.0 if _state == State.FLARE or _state == State.INSPECT else 0.5
 		_target = _hold_point + Vector3.UP * above
 		if position.distance_to(_target) < 0.35 or _act_time > 12.0:
 			_act = Act.DO
@@ -987,6 +1054,30 @@ func _update_act(delta: float) -> void:
 					_end_act()
 		State.FORAGE:
 			_update_pecking(delta)
+		State.INSPECT:
+			# The snail creeps on; the fish keeps its eyes on it.
+			var all: Array = snails.call()
+			if _inspect_index < all.size():
+				var now: Vector3 = all[_inspect_index][0]
+				_hold_point += now - _inspect_point
+				_inspect_point = now
+			# Nose towards the snail, the head moving a little as it looks.
+			var to_snail := _inspect_point - position
+			var flat := Vector2(to_snail.x, to_snail.z).length()
+			_hold_yaw = atan2(-to_snail.x, -to_snail.z) + sin(_act_time * 0.7) * 0.12
+			_hold_pitch = clampf(atan2(to_snail.y, flat), -0.6, 0.6)
+			if _nip_time >= 0.0:
+				_nip_time += delta
+				if _nip_time >= NIP_TIME:
+					_nip_time = -1.0
+			else:
+				_next_nip -= delta
+				if _next_nip <= 0.0 and _nips_left > 0:
+					_nips_left -= 1
+					_nip_time = 0.0
+					_next_nip = _rng.randf_range(2.0, 4.0)
+			if _state_time <= 0.0 and _nip_time < 0.0:
+				_end_act()
 
 
 func _update_pecking(delta: float) -> void:
@@ -1026,6 +1117,11 @@ func _hold_offset() -> Vector3:
 		var jab := maxf(sin(_act_time * TAU / 1.6), 0.0)
 		jab *= jab * jab
 		return (_flare_point - position).normalized() * 0.12 * jab
+	if _state == State.INSPECT and _nip_time >= 0.0:
+		# A quick dart of the head at the snail and back.
+		var k := _nip_time / NIP_TIME
+		var reach := 0.5 - 0.5 * cos(k * TAU)
+		return (_inspect_point - position).normalized() * NIP_REACH * reach
 	if _state == State.REST:
 		return Vector3.UP * sin(_time * 0.8) * 0.01
 	return Vector3.ZERO
@@ -1034,7 +1130,8 @@ func _hold_offset() -> Vector3:
 func _holding() -> bool:
 	if _state == State.YAWN:
 		return true
-	return (_state == State.FLARE or _state == State.REST or _state == State.FORAGE) and _act == Act.DO
+	return (_state == State.FLARE or _state == State.REST or _state == State.FORAGE or _state == State.INSPECT) \
+			and _act == Act.DO
 
 
 ## 0 to 1 through a yawn, else 0.

@@ -1,7 +1,7 @@
 extends Node3D
 ## Builds the whole scene in code: the tank, environment, lights, light shafts,
 ## drifting particles, the fish and the camera.
-## Keys: V view, F food, C next palette, 2 random look, Cmd+F / F11 fullscreen, Esc quit.
+## Keys: V view, F food, C next palette, 2 random look, Cmd+F / F11 fullscreen, Esc quit (asks first).
 ## Clicking the fish startles it; holding the button down in front of it is a
 ## finger on the glass, which it flares at. H shows the keys again, P the
 ## plants, I the frame rate.
@@ -12,6 +12,7 @@ const Bubbles := preload("res://bubbles.gd")
 const Food := preload("res://food.gd")
 const Rock := preload("res://rock.gd")
 const Pebbles := preload("res://pebbles.gd")
+const Snails := preload("res://snails.gd")
 const Room := preload("res://room.gd")
 const Tank := preload("res://tank.gd")
 const PLAIN_SHADER := preload("res://shaders/plain.gdshader")
@@ -57,8 +58,10 @@ const TANK_FRAME_TOP := Tank.SIZE.y + 0.2
 ## aquarium: the surface shows as a mirror band.
 const TANK_EYE_BELOW_SURFACE := 4.0
 
-## The keys are shown at the start, then fade out.
-const HELP_TIME := 8.0
+## At the start the title and the keys fade in over the live tank, stay a
+## while, then fade out; H brings the keys back.
+const HELP_TIME := 9.0
+const TITLE := "Bettaquarium"
 const RIM_COLOR := Color(0.5, 0.8, 1.0)
 const AMBIENT := Color(0.05, 0.25, 0.35)
 const APARTMENT_RIM_COLOR := Color(0.7, 0.5, 1.0)
@@ -67,20 +70,21 @@ const APARTMENT_AMBIENT := Color(0.05, 0.12, 0.26)
 ## A press held this long is a finger on the glass, not a tap.
 const HOLD_TIME := 0.35
 const HELP_FADE := 1.5
+const FADE_IN := 1.2
 const HELP := [
 	["V", "Close-up / whole tank"],
 	["F", "Drop food"],
-	["Click", "Startle the fish"],
+	["Click", "Startle the fish or a snail"],
 	["Hold click", "Finger on the glass"],
 	["C", "Next colour"],
 	["2", "Random look"],
-	["Cmd+F", "Fullscreen"],
+	["Cmd+F", "Fullscreen on / off"],
 	["B", "Plain room / neon apartment"],
 	["P", "Plants on / off"],
 	["R", "Refraction at the glass on / off"],
 	["I", "Frame rate on / off"],
 	["H", "Show these keys"],
-	["Esc", "Quit"],
+	["Esc", "Quit (asks first)"],
 ]
 
 var _fish: Betta
@@ -90,6 +94,8 @@ var _room := Room.new()
 var _tank := Tank.new()
 var _apartment := false
 var _decor := Decor.new()
+var _snails := Snails.new()
+var _obstacle_timer := 0.0
 var _rim: DirectionalLight3D
 var _camera: Camera3D
 var _env: Environment
@@ -110,6 +116,11 @@ var _tank_dist := 25.0
 
 var _help: PanelContainer
 var _help_time := HELP_TIME
+## Time since the keys were (re)shown, for the fade-in.
+var _help_age := 0.0
+var _title: Label
+## The quit question over a dimmed picture; it also keeps clicks off the fish.
+var _quit_dialog: Control
 var _fps: Label
 var _fps_frames := 0
 var _fps_time := 0.0
@@ -155,13 +166,20 @@ func _ready() -> void:
 	_fish.glass_z = Tank.interior().end.z
 	_fish.floor_height = Callable(Tank, "sand_height")
 	_fish.pecked.connect(_sand_puff)
+	_snails.fish = _fish
+	_fish.snails = _snails.spots
+	_snails.obstacle_centers = _decor.obstacle_centers
+	_snails.obstacle_radii = _decor.obstacle_radii
+	add_child(_snails)
 	_update_obstacles()
 	_fish.gulped.connect(func(at: Vector3) -> void: _surface.add_ripple(at, 1.0))
 	_fish.exhaled.connect(func(at: Vector3) -> void: _bubbles.release(at, 0.022))
 	_build_camera()
 	_build_lens()
 	_build_help()
+	_build_title()
 	_build_fps()
+	_build_quit_dialog()
 	get_viewport().size_changed.connect(_fit_view)
 	_fit_view()
 	_fish.position = _close_center
@@ -172,10 +190,19 @@ func _process(delta: float) -> void:
 	_time += delta
 	# Plants give way to the fish (shaders/plant_motion.gdshaderinc).
 	RenderingServer.global_shader_parameter_set("fish_position", _fish.position)
+	# The snails move, slowly.
+	_obstacle_timer -= delta
+	if _obstacle_timer <= 0.0:
+		_obstacle_timer = 2.0
+		_update_obstacles()
 	if _help_time > 0.0:
 		_help_time -= delta
-		_help.modulate.a = clampf(_help_time / HELP_FADE, 0.0, 1.0)
+		_help_age += delta
+		_help.modulate.a = _fade(_help_age, _help_time)
 		_help.visible = _help_time > 0.0
+	if _title.visible:
+		_title.modulate.a = _fade(_time, HELP_TIME - _time)
+		_title.visible = _time < HELP_TIME
 	if _fps.visible:
 		_count_frame(delta)
 	if _press_time >= 0.0:
@@ -227,6 +254,8 @@ func _fit_view() -> void:
 	# Readable at any window size, but never dominating the picture.
 	_help.theme.default_font_size = roundi(clampf(size.y / 55.0, 12.0, 30.0))
 	_fps.add_theme_font_size_override("font_size", _help.theme.default_font_size)
+	_title.add_theme_font_size_override("font_size", roundi(clampf(size.y / 9.0, 40.0, 160.0)))
+	_quit_dialog.theme.default_font_size = roundi(_help.theme.default_font_size * 1.5)
 	_surface.fit(size, _env)
 	_apply_swim_area()
 
@@ -282,6 +311,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
+	if _quit_dialog.visible:
+		match key.keycode:
+			KEY_ESCAPE, KEY_N:
+				_quit_dialog.visible = false
+			KEY_Y, KEY_J, KEY_ENTER, KEY_KP_ENTER:
+				get_tree().quit()
+		get_viewport().set_input_as_handled()
+		return
 	var modified := key.meta_pressed or key.ctrl_pressed
 	match key.keycode:
 		KEY_F11:
@@ -299,6 +336,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_2:
 			_fish.randomize_look()
 		KEY_H:
+			if _help_time <= 0.0:
+				_help_age = 0.0
 			_help_time = HELP_TIME
 		KEY_B:
 			_set_apartment(not _apartment)
@@ -313,11 +352,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_fps_frames = 0
 			_fps_time = 0.0
 		KEY_ESCAPE:
-			get_tree().quit()
+			_quit_dialog.visible = true
+			(_quit_dialog.find_child("Yes", true, false) as Button).grab_focus()
 
 
 ## A click on the fish is a finger tapping the glass in front of it.
 func _poke(at: Vector2) -> void:
+	if _snails.poke(func(p: Vector3, radius: float) -> bool: return _hits(at, p, radius)):
+		return
 	# Where the fish shows up, bent at the front pane.
 	var seen := _fish.position
 	if _refraction:
@@ -332,6 +374,18 @@ func _poke(at: Vector2) -> void:
 	_fish.startle(_camera.project_position(at, dist))
 
 
+## Whether a click lands within radius of a point in the water, as seen
+## through the front pane.
+func _hits(at: Vector2, p: Vector3, radius: float) -> bool:
+	if _refraction:
+		p = Tank.apparent_position(p, _camera.global_position)
+	if _camera.is_position_behind(p):
+		return false
+	var dist := _camera.global_position.distance_to(p)
+	var px_per_unit := get_viewport().get_visible_rect().size.y / (2.0 * dist * tan(deg_to_rad(FOV * 0.5)))
+	return at.distance_to(_camera.unproject_position(p)) < maxf(radius * px_per_unit, 12.0)
+
+
 ## The stone, and with the plants shown the driftwood and the denser plants,
 ## each widened by the room the fins need.
 func _update_obstacles() -> void:
@@ -342,6 +396,10 @@ func _update_obstacles() -> void:
 		radii.append_array(_decor.obstacle_radii)
 	for i in radii.size():
 		radii[i] += Vector3.ONE * FIN_ROOM_SIDE * 0.6
+	# Snails only need the fish's body kept off them; its fins may brush past.
+	for at in _snails.positions():
+		centers.append(at)
+		radii.append(Vector3.ONE * 0.45)
 	_fish.set_obstacles(centers, radii)
 
 
@@ -580,6 +638,8 @@ func _build_help() -> void:
 		for i in 2:
 			var label := Label.new()
 			label.text = entry[i]
+			if OS.get_name() != "macOS":
+				label.text = label.text.replace("Cmd+", "Ctrl+")
 			label.modulate = Color(0.55, 0.9, 1.0) if i == 0 else Color(0.85, 0.9, 0.92)
 			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			grid.add_child(label)
@@ -590,6 +650,82 @@ func _build_help() -> void:
 	_help.offset_left = 20.0
 	_help.offset_bottom = -20.0
 	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+## Fades in over FADE_IN from age 0 and out over HELP_FADE as left runs out.
+func _fade(age: float, left: float) -> float:
+	return smoothstep(0.0, FADE_IN, age) * clampf(left / HELP_FADE, 0.0, 1.0)
+
+
+## The name over the tank at the start, upper middle, letter-spaced and
+## light, so the fish stays the subject.
+func _build_title() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_title = Label.new()
+	_title.text = TITLE
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_title.add_theme_color_override("font_color", Color(0.85, 0.95, 1.0))
+	_title.add_theme_color_override("font_shadow_color", Color(0.0, 0.05, 0.08, 0.6))
+	_title.add_theme_constant_override("shadow_offset_x", 0)
+	_title.add_theme_constant_override("shadow_offset_y", 2)
+	_title.add_theme_constant_override("shadow_outline_size", 12)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Helvetica Neue", "Segoe UI", "Noto Sans", "DejaVu Sans"])
+	font.font_weight = 300
+	var spaced := FontVariation.new()
+	spaced.base_font = font
+	spaced.spacing_glyph = 6
+	_title.add_theme_font_override("font", spaced)
+	layer.add_child(_title)
+	_title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_title.anchor_top = 0.1
+	_title.anchor_bottom = 0.1
+
+
+## Esc asks before quitting: Enter or Y quits, Esc or N goes back.
+func _build_quit_dialog() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.0, 0.03, 0.05, 0.85)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(26.0)
+	_quit_dialog = ColorRect.new()
+	(_quit_dialog as ColorRect).color = Color(0.0, 0.0, 0.0, 0.4)
+	_quit_dialog.theme = Theme.new()
+	_quit_dialog.visible = false
+	var centre := CenterContainer.new()
+	centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_quit_dialog.add_child(centre)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", style)
+	centre.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	var question := Label.new()
+	question.text = "Quit %s?" % TITLE
+	question.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	question.modulate = Color(0.85, 0.9, 0.92)
+	box.add_child(question)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 14)
+	for answer: String in ["Yes", "No"]:
+		var button := Button.new()
+		button.name = answer
+		button.text = answer
+		button.custom_minimum_size.x = 140.0
+		buttons.add_child(button)
+	(buttons.get_node("Yes") as Button).pressed.connect(get_tree().quit)
+	(buttons.get_node("No") as Button).pressed.connect(func() -> void: _quit_dialog.visible = false)
+	box.add_child(buttons)
+	panel.add_child(box)
+	layer.add_child(_quit_dialog)
+	_quit_dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 ## Frames per second and the average frame time, top right. With VSync on it
@@ -626,6 +762,12 @@ func _count_frame(delta: float) -> void:
 func _build_camera() -> void:
 	_camera = Camera3D.new()
 	_camera.fov = FOV
-	_camera.far = 200.0
+	_camera.cull_mask &= ~(WaterSurface.LAYER_MIRROR_ONLY | WaterSurface.LAYER_PROBE_ONLY)
+	# The renderer looks up lights and the reflection probe per screen tile and
+	# depth slice, 32 slices from here to far. Refraction moves things on
+	# screen but not in that lookup, and where a slice ended inside the tank,
+	# tiles lost the probe: black bars in the side panes. This far, the whole
+	# tank lies within the first slice.
+	_camera.far = 4000.0
 	add_child(_camera)
 	_camera.make_current()

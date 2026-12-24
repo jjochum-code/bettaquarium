@@ -7,7 +7,8 @@ const WaterSurface := preload("res://water_surface.gd")
 const GLASS_SHADER := preload("res://shaders/glass.gdshader")
 const SAND_SHADER := preload("res://shaders/sand.gdshader")
 const BACKDROP_SHADER := preload("res://shaders/backdrop.gdshader")
-const PLAIN_SHADER := preload("res://shaders/plain.gdshader")
+const CLEAR_SHADER := preload("res://shaders/plain_clear.gdshader")
+const CEILING_SHADER := preload("res://shaders/probe_ceiling.gdshader")
 
 ## Outer size; the bottom glass rests on y = 0, centred on x and z.
 const SIZE := Vector3(16.0, 10.0, 10.0)
@@ -30,6 +31,7 @@ const LAYER_DYNAMIC := 1 << 3
 
 var _backdrop: Array[MeshInstance3D] = []
 var _probe: ReflectionProbe
+var _ceiling := ShaderMaterial.new()
 
 
 ## The water volume inside the glass.
@@ -71,6 +73,7 @@ func _ready() -> void:
 	_add_stand()
 	_add_sand()
 	_add_water()
+	_add_probe_ceiling()
 	_add_reflections()
 
 
@@ -95,14 +98,19 @@ func _add_glass() -> void:
 		mat.set_shader_parameter("inward", pane[2])
 		mat.set_shader_parameter("top_y", (pane[1] as Vector3).y + (pane[0] as Vector3).y * 0.5)
 		mat.set_shader_parameter("thickness", GLASS)
-		_add_box(mesh, mat, pane[1])
+		var node := _add_box(mesh, mat, pane[1])
+		# The water surface mirrors the side panes, which mirror the tank in
+		# turn. Without them its left and right ends were black.
+		if (pane[2] as Vector3).x != 0.0:
+			node.layers |= WaterSurface.LAYER_MIRROR_ONLY
 
 
-## Black silicone along the inner edges, where the panes are glued together.
+## Clear silicone along the inner edges, where the panes are glued together.
+## Black beads stood out as dark stripes beside the side panes.
 func _add_seams() -> void:
 	var mat := ShaderMaterial.new()
-	mat.shader = PLAIN_SHADER
-	mat.set_shader_parameter("albedo", Color(0.012, 0.012, 0.014))
+	mat.shader = CLEAR_SHADER
+	mat.set_shader_parameter("albedo", Color(0.3, 0.42, 0.42, 0.22))
 	mat.set_shader_parameter("roughness", 0.45)
 	var inner := interior()
 	var bead := 0.12
@@ -149,6 +157,9 @@ func _add_background() -> void:
 func show_backdrop(shown: bool) -> void:
 	for part in _backdrop:
 		part.visible = shown
+	# Without the film, the surface mirrors the neon light of the room.
+	_ceiling.set_shader_parameter("glow_strength", 0.35 if shown else 0.05)
+	_ceiling.set_shader_parameter("deep", Color(0.01, 0.025, 0.04) if shown else Color(0.36, 0.16, 0.42))
 	# The panes mirror the inside as the probe saw it: take it again with a
 	# new probe, which renders once. Switching the old one to update always
 	# needs a smaller reflection atlas than the sharper one in use.
@@ -242,6 +253,18 @@ func _add_water() -> void:
 	add_child(water)
 
 
+## Stands in for the water surface in the panes' mirror images.
+func _add_probe_ceiling() -> void:
+	var inner := interior()
+	_ceiling.shader = CEILING_SHADER
+	_ceiling.set_shader_parameter("back_z", inner.position.z)
+	_ceiling.set_shader_parameter("top_y", SIZE.y)
+	var mesh := BoxMesh.new()
+	# Out to the film behind the back pane, or a dark line shows between them.
+	mesh.size = Vector3(SIZE.x + 0.1, 0.01, SIZE.z + 0.1)
+	_add_box(mesh, _ceiling, Vector3(0.0, SURFACE_Y, 0.0)).layers = WaterSurface.LAYER_PROBE_ONLY
+
+
 ## The inside of the tank, seen by the panes where they act as mirrors.
 func _add_reflections() -> void:
 	var inner := interior()
@@ -258,7 +281,8 @@ func _add_reflections() -> void:
 	# By default it only renders what lies within its own size; the room seen
 	# through the back pane is further away.
 	probe.max_distance = 100.0
-	probe.cull_mask &= ~(LAYER_DYNAMIC | WaterSurface.LAYER_SURFACE | WaterSurface.LAYER_NOT_REFLECTED)
+	probe.cull_mask &= ~(LAYER_DYNAMIC | WaterSurface.LAYER_SURFACE | WaterSurface.LAYER_NOT_REFLECTED
+			| WaterSurface.LAYER_MIRROR_ONLY)
 	add_child(probe)
 
 
@@ -279,7 +303,7 @@ static func apparent_position(p: Vector3, eye: Vector3) -> Vector3:
 	var front := water.end.z
 	var h := eye.z - front
 	var depth := front - p.z
-	if h <= 0.01 or depth <= 0.0 or p.y > water.end.y:
+	if h <= 0.01 or depth <= 0.0 or p.y > water.end.y + 0.005:
 		return p
 	var through_water := minf(depth, water.size.z)
 	var air := depth - through_water

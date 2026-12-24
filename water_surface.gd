@@ -10,6 +10,11 @@ const SHADER := preload("res://shaders/water_surface.gdshader")
 ## and things above the water or outside it (the tank, falling food).
 const LAYER_SURFACE := 1 << 1
 const LAYER_NOT_REFLECTED := 1 << 2
+## Seen only by the mirror camera: stand-ins for things it needs to see
+## differently.
+const LAYER_MIRROR_ONLY := 1 << 4
+## Seen only by the reflection probe.
+const LAYER_PROBE_ONLY := 1 << 5
 const REFLECTION_SCALE := 0.75
 ## The mirror camera renders only the band of the screen where the surface
 ## shows, widened by this much on every side (in screen fractions): waves bend
@@ -21,8 +26,8 @@ const BAND_MARGIN := Vector2(0.06, 0.07)
 const BAND_SHARE := 0.55
 ## Where a reflected ray leaves everything the mirror camera can see, it runs
 ## off into murky water, not into black.
-## Measured in the mirror image just below the frosted film's top edge.
-const DEEP_WATER := Color(0.01, 0.06, 0.085)
+## About the colour just below the frosted film's top edge.
+const DEEP_WATER := Color(0.012, 0.085, 0.125)
 ## The ripples blur the mirror image, so it needs no more pixels than this,
 ## however large the window.
 const MAX_MIRROR_PIXELS := 720_000.0
@@ -45,13 +50,14 @@ var _ripples := PackedVector4Array()
 
 func _ready() -> void:
 	_viewport.use_hdr_2d = true
-	_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	# Thin roots and leaf edges crawl in the mirror image without it.
+	_viewport.msaa_3d = Viewport.MSAA_2X
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	# The ripples blur the mirror image far more than shadows or depth of
 	# field would show, so it is rendered without either.
 	_viewport.positional_shadow_atlas_size = 0
 	add_child(_viewport)
-	_mirror_cam.cull_mask &= ~(LAYER_SURFACE | LAYER_NOT_REFLECTED)
+	_mirror_cam.cull_mask &= ~(LAYER_SURFACE | LAYER_NOT_REFLECTED | LAYER_PROBE_ONLY)
 	_viewport.add_child(_mirror_cam)
 	_mirror_cam.make_current()
 

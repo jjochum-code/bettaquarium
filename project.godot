@@ -5,6 +5,7 @@ config_version=5
 [application]
 
 config/name="Bettaquarium"
+config/version="1.0.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.4", "Forward Plus")
 
@@ -12,9 +13,11 @@ config/features=PackedStringArray("4.4", "Forward Plus")
 
 window/size/viewport_width=1600
 window/size/viewport_height=900
+window/size/mode=3
 
 [rendering]
 
+textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=2
 reflections/reflection_atlas/reflection_size=512
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)

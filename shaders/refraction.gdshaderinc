@@ -16,6 +16,10 @@ global uniform vec3 refraction_mirror_eye;
 global uniform float refraction;
 
 const float WATER_IOR = 1.333;
+// Edges lying exactly at the water line count as under water. Without the
+// margin, rounding decided, differently from frame to frame as the camera
+// sways, and the top of the tank and its mirror image flickered.
+const float LINE_MARGIN = 0.005;
 
 // Where p shows up for an eye in front of the tank: on the ray from the eye
 // through the point where the bent path crosses the front pane, at the
@@ -24,7 +28,7 @@ vec3 apparent_position(vec3 p, vec3 eye) {
 	float front = water_box_max.z;
 	float h = eye.z - front;
 	float depth = front - p.z;
-	if (h <= 0.01 || depth <= 0.0 || p.y > water_box_max.y) {
+	if (h <= 0.01 || depth <= 0.0 || p.y > water_box_max.y + LINE_MARGIN) {
 		return p;
 	}
 	float water = min(depth, water_box_max.z - water_box_min.z);

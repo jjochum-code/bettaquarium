@@ -71,12 +71,20 @@ float band(float y, float pixel, float lo, float hi) {
 }
 
 void fragment() {
+	// In the surface's mirror image the panes run on above the water line,
+	// plain: a wave may bend a ray a little past the edge.
+	bool mirrored = distance(CAMERA_POSITION_WORLD, refraction_mirror_eye) < 0.01;
 	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	if (v_broad > 0.5) {
 		float grazing = 1.0 - facing;
 		float grazing2 = grazing * grazing;
 		float fresnel = 0.04 + 0.96 * grazing2 * grazing2 * grazing;
 		float mirror = v_inner * smoothstep(CRITICAL_COS + 0.05, CRITICAL_COS - 0.05, facing);
+		if (!mirrored) {
+			// Above the water there is air on both sides, and one simply
+			// looks through; as mirrors those corners were black.
+			mirror *= clamp((water_surface_y - v_world.y) / max(fwidth(v_world.y), 1e-4) + 0.5, 0.0, 1.0);
+		}
 		ALPHA = mix(0.03 + 0.3 * fresnel, 1.0, mirror);
 		ALBEDO = mix(tint * ALPHA, vec3(mirror_strength), mirror);
 		METALLIC = mirror;
@@ -84,7 +92,7 @@ void fragment() {
 		ROUGHNESS = 0.04;
 		SPECULAR = 0.6;
 
-		if (abs(thin_axis.y) < 0.5) {
+		if (abs(thin_axis.y) < 0.5 && !mirrored) {
 			// The water line is on the inner face. Seen through the outer
 			// face, it shows where the view ray reaches the inner one.
 			vec3 ray = normalize(v_world - CAMERA_POSITION_WORLD);
